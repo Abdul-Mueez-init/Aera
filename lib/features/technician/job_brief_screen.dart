@@ -10,6 +10,7 @@ import '../../core/widgets/aera_app_bar.dart';
 import '../../core/widgets/aera_button.dart';
 import '../../core/widgets/aera_card.dart';
 import '../../core/widgets/aera_status_chip.dart';
+import '../equipment/widgets/job_equipment_section.dart';
 import '../jobs/data/jobs_repository.dart';
 import '../jobs/providers/jobs_provider.dart';
 import 'providers/technician_provider.dart';
@@ -366,6 +367,11 @@ class _JobBriefScreenState extends ConsumerState<JobBriefScreen> {
                   ],
                 ),
               ),
+              const SizedBox(height: 14),
+
+              // Task 1.3 — units already on file at this address (read-only here;
+              // adding a unit happens on site, from the work screen).
+              JobEquipmentSection(jobId: widget.jobId, canAdd: false),
               const SizedBox(height: 14),
 
               // Scheduled time

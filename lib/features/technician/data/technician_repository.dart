@@ -139,6 +139,37 @@ class TechnicianRepository {
     return JobPhoto.fromJson(res as Map<String, dynamic>);
   }
 
+  /// Runs the whole photo flow (presign → direct upload → confirm) and
+  /// returns the confirmed [JobPhoto]. Its `objectKey` is the storage key
+  /// the backend recorded for THIS job — the only key that may be used as
+  /// an equipment `nameplatePhotoKey`.
+  ///
+  /// Built from the three steps above, unchanged. `JobEvidenceScreen` still
+  /// runs the same three calls inline; folding it onto this helper is a
+  /// separate, behaviour-neutral follow-up.
+  Future<JobPhoto> uploadJobPhoto(
+    String jobId, {
+    required Uint8List bytes,
+    required String mimeType,
+    String kind = 'OTHER',
+    String? caption,
+  }) async {
+    final presigned = await presignPhoto(jobId, mimeType);
+    await uploadPhotoBytes(
+      uploadUrl: presigned.uploadUrl,
+      bytes: bytes,
+      mimeType: mimeType,
+    );
+    return confirmPhoto(
+      jobId,
+      objectKey: presigned.objectKey,
+      mimeType: mimeType,
+      sizeBytes: bytes.length,
+      kind: kind,
+      caption: caption,
+    );
+  }
+
   Future<JobPart> addPart(
     String jobId, {
     required String name,

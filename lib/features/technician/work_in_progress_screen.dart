@@ -12,6 +12,7 @@ import '../../core/widgets/aera_card.dart';
 import '../../core/widgets/aera_status_chip.dart';
 import '../../core/widgets/aera_text_field.dart';
 import '../../core/widgets/text_prompt_dialog.dart';
+import '../equipment/widgets/job_equipment_section.dart';
 import '../jobs/data/jobs_repository.dart';
 import '../jobs/providers/jobs_provider.dart';
 import 'data/technician_repository.dart';
@@ -606,6 +607,10 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
                     ),
 
               const SizedBox(height: 20),
+
+              // Task 1.3 — equipment at this address, with photo-first "Add unit".
+              JobEquipmentSection(jobId: widget.jobId),
+              const SizedBox(height: 14),
 
               // Evidence summary
               AeraCard(
