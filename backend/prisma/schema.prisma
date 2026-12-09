@@ -378,6 +378,7 @@ model Company {
   refreshSessions               RefreshSession[]
   customers                     Customer[]
   serviceAddresses              ServiceAddress[]
+  equipment                     Equipment[]
   jobs                          Job[]
   serviceRequests               ServiceRequest[]
   serviceRequestEvents          ServiceRequestEvent[]
@@ -655,6 +656,7 @@ model Customer {
   serviceRequestAttachments ServiceRequestAttachment[]
   serviceRequestMessages    ServiceRequestMessage[]
   invoiceDisputes           InvoiceDispute[]
+  equipment                 Equipment[]
 
   @@unique([id, companyId])
   @@index([companyId, status])
@@ -681,10 +683,38 @@ model ServiceAddress {
   customer        Customer         @relation(fields: [customerId], references: [id], onDelete: Cascade)
   jobs            Job[]
   serviceRequests ServiceRequest[]
+  equipment       Equipment[]
 
   @@unique([id, companyId])
   @@index([companyId, customerId])
   @@map("service_addresses")
+}
+
+model Equipment {
+  id                String         @id @default(uuid()) @db.Uuid
+  companyId         String         @db.Uuid
+  customerId        String         @db.Uuid
+  serviceAddressId  String         @db.Uuid
+  type              String
+  make              String
+  model             String
+  serialNumber      String?
+  installDate       DateTime?      @db.Date
+  /// Private storage object key, never a URL.
+  nameplatePhotoKey String?
+  notes             String?
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  deletedAt         DateTime?
+  company           Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer          Customer       @relation(fields: [customerId, companyId], references: [id, companyId], onDelete: Restrict)
+  serviceAddress    ServiceAddress @relation(fields: [serviceAddressId, companyId], references: [id, companyId], onDelete: Restrict)
+
+  @@unique([id, companyId])
+  @@index([companyId, customerId])
+  @@index([companyId, serviceAddressId])
+  @@index([companyId, serialNumber])
+  @@map("equipment")
 }
 
 model Job {
