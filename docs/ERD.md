@@ -1,146 +1,597 @@
-# 04 — Entity Relationship Diagram
+# Aera — Entity Relationship Diagram
 
-## Logical model
+> Drawn from `backend/prisma/schema.prisma` at commit `6c35294`. **56 models, 43 enums.** Only key fields are shown per entity (full field documentation lives in `schema.md`). PLANNED V1 entities that do **not** exist in the schema yet are shown in their own clearly-marked diagram at the end — never mix them into the as-built diagrams when reasoning about current code.
+
+## How to read this
+
+- Every business entity carries `companyId` — Aera is multi-tenant and `Company` is the tenant root. Most relationships are shown once on `Company` in the tenancy diagram and not repeated in every other diagram.
+- `||--o{` = one-to-many, `||--o|` / `|o--o|` = optional relations, `}o--o|` etc. follow standard Mermaid crow's-foot notation.
+- Many foreign keys are **composite** `(childId, companyId) → (id, companyId)`, which is why so many entities have a `@@unique([id, companyId])`. The diagrams show the logical relation; `schema.md` lists the exact composite keys.
+
+## 1. Identity & tenancy
 
 ```mermaid
 erDiagram
-    User ||--o{ CompanyMember : belongs_to
+    User ||--o{ CompanyMember : "belongs via"
     Company ||--o{ CompanyMember : has
-    Company ||--o{ Customer : owns
-    Customer ||--o{ ServiceAddress : has
-    Company ||--o{ Job : owns
-    Customer ||--o{ Job : requests
-    ServiceAddress ||--o{ Job : occurs_at
-    User ||--o{ Job : assigned_to
-    Job ||--o{ JobStatusHistory : tracks
-    Job ||--o{ JobNote : contains
-    Job ||--o{ JobPhoto : contains
-    Job ||--o{ JobPart : uses
-    Job ||--o{ JobFinding : records
-    Job ||--o{ JobChangeRequest : proposes
-    Company ||--o{ Quote : owns
-    Customer ||--o{ Quote : receives
-    Job ||--o{ Quote : may_have
-    Company ||--o{ ServiceRequest : owns
-    Customer ||--o{ ServiceRequest : submits
-    ServiceAddress ||--o{ ServiceRequest : concerns
-    ServiceRequest ||--o{ ServiceRequestEvent : records
-    ServiceRequest ||--o{ Quote : receives
-    ServiceRequest ||--o{ Job : produces
-    Company ||--o{ CompanyBusinessHours : configures
-    Company ||--o{ TechnicianWorkingHours : configures
-    Company ||--o{ TechnicianTimeOff : blocks
-    User ||--o{ TechnicianSkill : qualifies
-    CompanyService ||--o{ TechnicianSkill : requires
-    ServiceRequest ||--o{ AppointmentProposal : receives
-    Job ||--o{ AppointmentProposal : schedules
-    Company ||--o{ AppointmentHold : owns
-    Job ||--o{ AppointmentHold : reserves
-    Quote ||--o| Job : sources
-    Quote ||--o{ QuoteItem : contains
-    Company ||--o{ Invoice : owns
-    Customer ||--o{ Invoice : receives
-    Job ||--o{ Invoice : generates
-    Quote ||--o{ Invoice : source
-    Invoice ||--o{ InvoiceItem : contains
-    Invoice ||--o{ Payment : receives
-    InvoiceItem }o--o| QuoteItem : sourced_from
-    Company ||--o{ Notification : owns
-    User ||--o{ Notification : receives
-    Company ||--o{ ActivityEvent : records
-    User ||--o{ ActivityEvent : performs
-    Company ||--o{ RefreshSession : owns
     User ||--o{ RefreshSession : has
-    Company ||--o{ AiConversation : owns
-    User ||--o{ AiConversation : starts
-    AiConversation ||--o{ AiMessage : contains
+    Company ||--o{ RefreshSession : scopes
+    User ||--o{ PasswordResetToken : requests
+    Company ||--o{ CompanyCounter : owns
+    Company ||--o{ CompanyService : offers
+    Company ||--o{ CompanyBusinessHours : sets
+    Company ||--o{ CompanyServiceZone : covers
+    Company ||--o{ TechnicianWorkingHours : sets
+    User ||--o{ TechnicianWorkingHours : works
+    Company ||--o{ TechnicianTimeOff : records
+    User ||--o{ TechnicianTimeOff : takes
+    CompanyService ||--o{ TechnicianSkill : "is skill"
+    User ||--o{ TechnicianSkill : has
+
+    User {
+        uuid id PK
+        string email UK
+        string phone UK
+        string passwordHash
+        boolean isActive
+    }
+    Company {
+        uuid id PK
+        string slug UK
+        string timezone
+        string bookingMode
+        string defaultCurrency
+    }
+    CompanyMember {
+        uuid id PK
+        uuid companyId FK
+        uuid userId FK
+        string role "OWNER|DISPATCHER|TECHNICIAN"
+        string status "INVITED|ACTIVE|SUSPENDED"
+    }
+    RefreshSession {
+        uuid id PK
+        uuid companyId FK
+        uuid userId FK
+        string tokenHash UK
+        datetime revokedAt
+    }
+    PasswordResetToken {
+        uuid id PK
+        uuid userId FK
+        string codeHash
+        int failedAttempts
+    }
+    CompanyCounter {
+        uuid id PK
+        uuid companyId FK
+        string kind
+        int lastValue
+    }
+    CompanyService {
+        uuid id PK
+        uuid companyId FK
+        string normalizedName
+        int defaultDurationMinutes
+    }
+    CompanyBusinessHours {
+        uuid id PK
+        uuid companyId FK
+        int weekday
+    }
+    CompanyServiceZone {
+        uuid id PK
+        uuid companyId FK
+        string providerPlaceId
+    }
+    TechnicianWorkingHours {
+        uuid id PK
+        uuid companyId FK
+        uuid technicianId FK
+        int weekday
+    }
+    TechnicianTimeOff {
+        uuid id PK
+        uuid companyId FK
+        uuid technicianId FK
+        datetime startsAt
+        datetime endsAt
+    }
+    TechnicianSkill {
+        uuid id PK
+        uuid companyId FK
+        uuid technicianId FK
+        uuid serviceId FK
+    }
 ```
 
-## Core entities
+## 2. Customers & addresses
 
-### Company
-Tenant boundary. All core business data is owned by one company.
+```mermaid
+erDiagram
+    Company ||--o{ Customer : owns
+    Customer ||--o{ ServiceAddress : has
+    Company ||--o{ ServiceAddress : scopes
 
-### CompanyMember
-Join entity linking users to a company and a role.
+    Customer {
+        uuid id PK
+        uuid companyId FK
+        string firstName
+        string lastName
+        string email
+        string phone
+        string status "ACTIVE|ARCHIVED"
+        datetime deletedAt
+    }
+    ServiceAddress {
+        uuid id PK
+        uuid companyId FK
+        uuid customerId FK
+        string label
+        string line1
+        string city
+        string countryCode
+        decimal lat
+        decimal lng
+    }
+```
 
-### Customer
-The person/business requesting service.
+## 3. Service requests (front door) & booking
 
-### ServiceAddress
-A customer can have more than one service location.
+```mermaid
+erDiagram
+    Customer ||--o{ ServiceRequest : submits
+    ServiceAddress ||--o{ ServiceRequest : at
+    ServiceRequest ||--o{ ServiceRequestEvent : logs
+    ServiceRequest ||--o{ ServiceRequestUpload : receives
+    ServiceRequest ||--o{ ServiceRequestAttachment : has
+    ServiceRequest ||--o{ ServiceRequestMessage : discusses
+    ServiceRequest ||--o{ Job : "converts to"
+    ServiceRequest ||--o{ Quote : "quoted by"
+    ServiceRequest ||--o{ Invoice : "billed by"
+    ServiceRequest ||--o{ AppointmentProposal : offered
+    ServiceRequest ||--o{ AppointmentHold : held
+    Job ||--o{ AppointmentProposal : offered
+    Job ||--o{ AppointmentHold : held
+    Quote ||--o{ AppointmentProposal : offered
+    Quote ||--o{ AppointmentHold : held
 
-### Job
-The operational center of the product. Contains problem, priority, status, schedule and assignment. New jobs may link to their service request and source quote.
+    ServiceRequest {
+        uuid id PK
+        uuid companyId FK
+        uuid customerId FK
+        uuid serviceAddressId FK
+        int requestNumber
+        string status
+        string source "PHONE|WALK_IN|WEB_PORTAL|STAFF_DIRECT"
+        string equipmentInfo "free text only"
+        string submissionKey "idempotency"
+    }
+    ServiceRequestEvent {
+        uuid id PK
+        uuid requestId FK
+        string type
+        string fromStatus
+        string toStatus
+    }
+    ServiceRequestUpload {
+        uuid id PK
+        uuid requestId FK
+        string objectKey UK
+        datetime confirmedAt
+    }
+    ServiceRequestAttachment {
+        uuid id PK
+        uuid requestId FK
+        string kind "PHOTO|VIDEO|DOCUMENT"
+        bigint sizeBytes
+    }
+    ServiceRequestMessage {
+        uuid id PK
+        uuid requestId FK
+        string authorType "STAFF|CUSTOMER"
+        string body
+    }
+    AppointmentProposal {
+        uuid id PK
+        uuid companyId FK
+        json windows
+        string status "OPEN|PICKED|EXPIRED|CANCELLED"
+        datetime expiresAt
+    }
+    AppointmentHold {
+        uuid id PK
+        uuid companyId FK
+        uuid technicianId FK
+        datetime windowStart
+        datetime windowEnd
+        string status "HELD|CONFIRMED|RELEASED|EXPIRED"
+    }
+```
 
-### ServiceRequest
-The tenant-scoped intake parent for phone, walk-in, portal and direct-dispatch work. It owns the request state and immutable event trail.
+## 4. Jobs & field execution
 
-### Booking
-`CompanyBusinessHours`, `TechnicianWorkingHours`, `TechnicianTimeOff` and
-`TechnicianSkill` provide availability inputs. `AppointmentProposal` stores up
-to three customer-facing windows; `AppointmentHold` reserves one window for a
-short period before atomic confirmation into a scheduled job.
+```mermaid
+erDiagram
+    Customer ||--o{ Job : requests
+    ServiceAddress ||--o{ Job : at
+    User |o--o{ Job : "assigned technician"
+    Job ||--o{ JobStatusHistory : logs
+    Job ||--o{ JobNote : has
+    Job ||--o{ JobPhoto : evidences
+    Job ||--o{ JobPart : uses
+    Job ||--o{ JobFinding : finds
+    Job ||--o{ JobChangeRequest : changes
+    Job ||--o{ PresignedUpload : receives
+    Job ||--o| JobTrackingState : tracks
+    Job ||--o{ CustomerReview : reviewed
 
-### Field execution and invoice scope
-`JobFinding` stores structured diagnostic results and customer visibility.
-`JobChangeRequest` records technician-requested extra work with evidence
-references and approval state. `Job.reviewState` gates invoice creation when
-company completion review is enabled. `InvoiceItem.sourceType` and `sourceId`
-retain whether a line came from an approved quote item, job part,
-authorization, or a manual staff line.
+    Job {
+        uuid id PK
+        uuid companyId FK
+        uuid customerId FK
+        uuid serviceAddressId FK
+        uuid serviceRequestId FK
+        uuid sourceQuoteId UK "quote that spawned it"
+        int jobNumber
+        string status
+        string type
+        string priority
+        string reviewState
+        int handshakeFailedAttempts
+        datetime handshakeVerifiedAt
+        datetime scheduledStart
+        datetime completedAt
+    }
+    JobStatusHistory {
+        uuid id PK
+        uuid jobId FK
+        uuid actorUserId FK
+        string fromStatus
+        string toStatus
+    }
+    JobNote {
+        uuid id PK
+        uuid jobId FK
+        string visibility "INTERNAL|CUSTOMER"
+        string body
+    }
+    JobPhoto {
+        uuid id PK
+        uuid jobId FK
+        string objectKey
+        string kind "BEFORE|AFTER|OTHER"
+        bigint sizeBytes
+    }
+    JobPart {
+        uuid id PK
+        uuid jobId FK
+        string name
+        decimal quantity
+        bigint unitPriceMinor
+    }
+    JobFinding {
+        uuid id PK
+        uuid jobId FK
+        string summary
+        json equipmentInfo "freeform, not a record"
+        boolean customerVisible
+    }
+    JobChangeRequest {
+        uuid id PK
+        uuid jobId FK
+        uuid technicianId FK
+        bigint estimatedPriceMinor
+        string status "OPEN|QUOTED|DECLINED|WITHDRAWN"
+    }
+    PresignedUpload {
+        uuid id PK
+        uuid jobId FK
+        string objectKey UK
+        datetime confirmedAt
+    }
+    JobTrackingState {
+        uuid id PK
+        uuid jobId UK
+        float lastLat
+        float lastLng
+        boolean sharingActive
+    }
+```
 
-### Quote
-Commercial proposal attached to customer/job.
+## 5. Quotes
 
-### Invoice
-Money owed after approved/finished work.
+```mermaid
+erDiagram
+    Customer ||--o{ Quote : receives
+    Job |o--o{ Quote : "job quotes"
+    Quote ||--o{ QuoteItem : contains
+    Quote ||--o{ QuoteApprovalEvent : logs
+    Quote ||--o| QuoteAcceptance : "accepted as"
+    Quote |o--o{ Quote : "supersedes (revision chain)"
+    Quote |o--o{ Job : "sourceQuote spawns"
 
-### Payment
-Immutable financial event representing money received/recorded.
+    Quote {
+        uuid id PK
+        uuid companyId FK
+        uuid customerId FK
+        uuid jobId FK
+        uuid serviceRequestId FK
+        uuid basisJobId FK
+        string kind "INSPECTION|REPAIR|INSTALLATION|CHANGE_ORDER|GENERAL"
+        string status "DRAFT|SENT|APPROVED|DECLINED|EXPIRED"
+        bigint subtotalMinor
+        bigint taxMinor
+        bigint totalMinor
+        bigint depositMinor
+        string currency
+    }
+    QuoteItem {
+        uuid id PK
+        uuid quoteId FK
+        string description
+        decimal quantity
+        bigint unitPriceMinor
+        bigint totalMinor
+        int sortOrder
+    }
+    QuoteAcceptance {
+        uuid id PK
+        uuid quoteId UK
+        string acceptedByType "STAFF|PORTAL"
+        bigint totalMinor "frozen snapshot"
+        json itemsSnapshot
+        json termsSnapshot
+    }
+    QuoteApprovalEvent {
+        uuid id PK
+        uuid quoteId FK
+        string action "APPROVED|DECLINED"
+        string source
+    }
+```
 
-### ActivityEvent
-Audit/operational history. Important actions should be append-only.
+## 6. Invoices & payments
 
-### RefreshSession
-Server-side control plane for refresh-token rotation/revocation.
+```mermaid
+erDiagram
+    Customer ||--o{ Invoice : billed
+    Job |o--o{ Invoice : "one invoice per job (unique companyId+jobId)"
+    Quote |o--o{ Invoice : "from quote"
+    Invoice ||--o{ InvoiceItem : contains
+    Invoice ||--o{ PaymentOperation : attempted
+    Invoice ||--o{ Payment : "ledger entries"
+    Payment ||--o{ Refund : refunded
+    Invoice ||--o{ Refund : refunds
+    Invoice ||--o{ PaymentSession : checkout
+    Invoice ||--o{ InvoiceCreditApplication : "credit source"
+    Invoice ||--o{ InvoiceCreditApplication : "credit target"
+    Invoice ||--o{ InvoiceDispute : disputed
+    InvoiceDispute ||--o{ InvoiceDisputeEvent : logs
+    Invoice ||--o{ InvoiceReminderClaim : reminders
+    Company |o--o{ ProviderWebhookEvent : receives
 
-### AiConversation / AiMessage
-Stores user-facing AI interactions. Never use raw LLM text as an authorization source.
+    Invoice {
+        uuid id PK
+        uuid companyId FK
+        uuid customerId FK
+        uuid jobId FK
+        string invoiceNumber
+        string kind "STANDARD|DEPOSIT"
+        string status "DRAFT|ISSUED|PARTIALLY_PAID|PAID|VOID|OVERDUE"
+        bigint totalMinor
+        bigint amountPaidMinor
+        bigint balanceDueMinor
+        string currency
+    }
+    InvoiceItem {
+        uuid id PK
+        uuid invoiceId FK
+        string description
+        bigint totalMinor
+        string sourceType "QUOTE_ITEM|JOB_PART|AUTHORIZATION|MANUAL"
+    }
+    PaymentOperation {
+        uuid id PK
+        uuid invoiceId FK
+        string idempotencyKey "UK with companyId"
+        string status "PENDING|PROCESSING|PROVIDER_ACCEPTED|COMPLETED|FAILED"
+        string source "STAFF|PORTAL|WEBHOOK"
+        bigint amountMinor
+        string ledgerPaymentId
+    }
+    Payment {
+        uuid id PK
+        uuid invoiceId FK
+        bigint amountMinor
+        string method "CASH|CARD|BANK_TRANSFER|OTHER"
+        string providerPaymentId
+        string idempotencyKey "traceability only"
+    }
+    PaymentSession {
+        uuid id PK
+        uuid invoiceId FK
+        string provider
+        string providerSessionId UK
+        string status "OPEN|COMPLETED|EXPIRED|FAILED"
+        string checkoutUrl
+    }
+    ProviderWebhookEvent {
+        uuid id PK
+        string provider
+        string eventId "UK with provider"
+        string payloadHash
+        string outcome
+    }
+    Refund {
+        uuid id PK
+        uuid paymentId FK
+        bigint amountMinor
+        string status "PENDING|COMPLETED|FAILED"
+        string providerRefundId
+    }
+    InvoiceCreditApplication {
+        uuid id PK
+        uuid sourceInvoiceId FK
+        uuid targetInvoiceId FK
+        bigint amountMinor
+    }
+    InvoiceDispute {
+        uuid id PK
+        uuid invoiceId FK
+        uuid customerId FK
+        string reason
+        string status "OPEN|UNDER_REVIEW|RESOLVED"
+        string resolution "UPHELD|ADJUSTED|REFUNDED"
+    }
+    InvoiceDisputeEvent {
+        uuid id PK
+        uuid disputeId FK
+        string type
+        string fromStatus
+        string toStatus
+    }
+    InvoiceReminderClaim {
+        uuid id PK
+        uuid invoiceId FK
+        datetime windowStart
+    }
+```
 
-## Cardinality rules
+## 7. Portal, notifications, AI
 
-- One user can belong to many companies.
-- One company has many members.
-- One customer belongs to one company.
-- One customer can have many service addresses.
-- One job belongs to one company and one customer, and may belong to one service request.
-- One job can have zero or one active technician assignment in MVP.
-- One quote belongs to one company and may attach to one job and one service request.
-- One service request can have many quotes and many jobs.
-- One company has many availability rules, proposals and holds; every booking
-  record is tenant-scoped.
-- A confirmed hold creates at most one scheduled job appointment because
-  confirmation rechecks conflicts under a PostgreSQL transaction lock.
-- One invoice belongs to one company and can contain many line items.
-- One invoice can have many payment events.
+```mermaid
+erDiagram
+    Customer ||--o{ PortalAccessGrant : granted
+    Job |o--o{ PortalAccessGrant : scopes
+    PortalAccessGrant ||--o{ PortalSession : "consumed into"
+    PortalAccessGrant ||--o{ PortalDeliveryToken : delivers
+    PortalSession ||--o{ QuoteAcceptance : accepts
+    PortalSession ||--o{ PaymentSession : pays
+    PortalSession ||--o{ ServiceRequestMessage : writes
+    Company ||--o{ PortalAuditEvent : audits
+    Customer ||--o{ CustomerPortalToken : "LEGACY deprecated"
+    User ||--o{ Notification : receives
+    User |o--o{ NotificationOutbox : receives
+    User ||--o{ DeviceToken : registers
+    User ||--o{ AiConversation : chats
+    AiConversation ||--o{ AiMessage : contains
+    Job ||--o{ CustomerReview : reviewed
 
-## Audit principle
+    PortalAccessGrant {
+        uuid id PK
+        uuid companyId FK
+        uuid customerId FK
+        uuid jobId FK
+        string scope "JOB|WORKSPACE"
+        string linkTokenHash UK "hash only"
+        datetime linkExpiresAt
+        string status "ACTIVE|DEACTIVATED"
+        string deactivatedReason
+    }
+    PortalDeliveryToken {
+        uuid id PK
+        uuid grantId FK
+        string tokenHash UK
+        datetime consumedAt
+    }
+    PortalSession {
+        uuid id PK
+        uuid grantId FK
+        uuid companyId FK
+        uuid customerId FK
+        string sessionTokenHash UK "hash only"
+        datetime expiresAt
+        datetime revokedAt
+    }
+    PortalAuditEvent {
+        uuid id PK
+        uuid companyId FK
+        string action
+        string resourceType
+    }
+    CustomerPortalToken {
+        uuid id PK
+        uuid customerId FK
+        string token UK
+        datetime expiresAt
+        string note "DEPRECATED ADR-020"
+    }
+    CustomerReview {
+        uuid id PK
+        uuid companyId FK
+        uuid jobId FK "UK with companyId - one review per job"
+        int rating
+    }
+    Notification {
+        uuid id PK
+        uuid recipientUserId FK
+        string type
+        json payload
+        datetime readAt
+    }
+    DeviceToken {
+        uuid id PK
+        uuid userId FK
+        string token UK
+        string platform "ANDROID|IOS|WEB"
+    }
+    NotificationOutbox {
+        uuid id PK
+        string channel "IN_APP|EMAIL|SMS|PUSH"
+        string dedupeKey UK
+        string status "QUEUED|PROVIDER_ACCEPTED|DELIVERED|FAILED|DEAD"
+        int attempts
+    }
+    AiConversation {
+        uuid id PK
+        uuid companyId FK
+        uuid userId FK
+        string title
+    }
+    AiMessage {
+        uuid id PK
+        uuid conversationId FK
+        string role "USER|ASSISTANT|TOOL"
+        string content
+    }
+```
 
-Important state changes are not overwritten without trace. History records preserve who changed what and when.
+## 8. PLANNED V1 — does NOT exist yet (do not code against this as if built)
 
-## v2 entities (Phases 1–8)
+These entities are locked V1 scope but have **no Prisma models today**. They are shown only so the shape of the plan is visible. Field lists are design intent from the locked plan, not schema truth.
 
-- `ServiceRequest` — customer intake record; links to `Job` (many jobs may reference one request; staff-direct jobs get an auto-created request).
-- `ServiceRequestMedia` / conversation messages — request attachments and threaded customer↔staff messages.
-- `Quote` extended — `serviceRequestId`, `kind`, `basisJobId`, deposit fields (`depositType`, `depositValue`, `depositMinor`), approval reason, expiry/recompute.
-- `AppointmentProposal` / `AppointmentHold` — scheduling offers and atomic time holds (CONFIRMED holds resume quote→job creation).
-- `CompanyBusinessHours`, `TechnicianWorkingHours`, `TechnicianTimeOff`, `TechnicianSkill` — availability inputs.
-- `JobFinding`, `JobChangeRequest`, `Job.reviewState` — field execution and completion review.
-- `InvoiceItem.sourceType/sourceId` — provenance (QUOTE_ITEM, JOB_PART, AUTHORIZATION, CREDIT/MANUAL); credit lines may be negative.
-- `Payment`, `PaymentSession`, `InvoiceCreditApplication`, `Refund`, `InvoiceDispute` — money movement; integer minor units only.
-- `ProviderWebhookEvent` — deduplicated webhook inbox.
-- `JobTrackingState` — one row per job, last position only (no history), wiped on arrival/cancel/reassign/complete.
-- `NotificationOutbox` — durable at-least-once delivery with dedupeKey, backoff, dead-letter.
-- `PortalDeliveryToken` — send-time-minted single-use token hashes for outbox-delivered portal links; plaintext never persisted.
-- `PortalAccessGrant` / `PortalSession` / `PortalAuditEvent` — workspace access, sessions, audit.
+```mermaid
+erDiagram
+    ServiceAddress ||--o{ Equipment_PLANNED : "unit installed at"
+    Customer ||--o{ Equipment_PLANNED : owns
+    Equipment_PLANNED ||--o{ ServiceAgreement_PLANNED : "covered by"
+    JobFinding }o--o| Equipment_PLANNED : "will link findings to a real unit"
+    Company ||--o{ AccountingConnection_PLANNED : connects
+    AccountingConnection_PLANNED ||--o{ AccountingSyncRecord_PLANNED : maps
+
+    Equipment_PLANNED {
+        string note "PLANNED V1 - no model yet"
+        string make_model_serial
+        string installDate_age
+        string nameplatePhoto
+    }
+    ServiceAgreement_PLANNED {
+        string note "PLANNED V1 - no model yet"
+        string visitsOwed_vs_done
+        string renewalDate
+        string billingTerms
+    }
+    AccountingConnection_PLANNED {
+        string note "PLANNED V1 - QuickBooks + Xero"
+        string provider "QUICKBOOKS|XERO"
+        string oauthTokensEncrypted
+    }
+    AccountingSyncRecord_PLANNED {
+        string note "PLANNED V1 - idempotent sync map"
+        string localEntity "CUSTOMER|INVOICE|PAYMENT"
+        string externalId
+    }
+```
+
+Today, equipment information lives only in `ServiceRequest.equipmentInfo` (free text) and `JobFinding.equipmentInfo` (freeform JSON). There is no agreement, accounting-connection, or priced-pricebook entity anywhere in the schema.

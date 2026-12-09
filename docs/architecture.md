@@ -1,679 +1,163 @@
 # Aera — Architecture
 
-> This is the single source of truth for runtime architecture, backend boundaries, API conventions, deployment shape, and architecture decisions.
+> Describes the system **as built** at commit `6c35294`, read from the repo (backend `src/`, Flutter `lib/`, `docs/architecture.md` at HEAD including its ADR list). Planned items are marked PLANNED and live in `phases.md`.
 
+## 1. System at a glance
 
-## 1. Architecture goal
-
-Use a modular monolith first: one deployable backend, strict internal modules, one PostgreSQL database. This avoids premature microservices while keeping boundaries clear enough to extract services later.
-
-## 2. Technology decisions
-
-### Mobile
-- Flutter/Dart.
-- Riverpod for application state.
-- go_router for navigation.
-- Dio or `http` for REST calls.
-- Local persistence for cached/session data and future sync queue.
-- Image compression before upload.
-
-### Backend
-- Node.js LTS.
-- TypeScript with strict mode.
-- Express 5.
-- Zod for request/response validation.
-- Prisma ORM.
-- Pino structured logging.
-- OpenTelemetry-compatible tracing later.
-- JWT access tokens.
-- Rotating refresh-token sessions.
-
-### Database
-- PostgreSQL.
-- UUID identifiers.
-- UTC timestamps.
-- Integer minor units for money.
-- PostgreSQL constraints + application invariants.
-
-### Object storage
-- S3-compatible object storage or Supabase Storage.
-- Database stores metadata and object keys, not image binary data.
-
-### Async jobs
-Start with a queue abstraction. Add Redis/BullMQ when background load requires it.
-
-Use background jobs for:
-- notifications,
-- image processing,
-- email/SMS,
-- AI summarization,
-- scheduled invoice reminders.
-
-Do not make the primary request wait for non-critical side effects.
-
-## 3. High-level flow
-
-```mermaid
-flowchart LR
-    A[Flutter App] --> B[REST API]
-    B --> C[Auth Middleware]
-    C --> D[Feature Module]
-    D --> E[Service / Business Logic]
-    E --> F[Repository / Prisma]
-    F --> G[(PostgreSQL)]
-    E --> H[Object Storage]
-    E --> I[Queue / Workers]
-    I --> J[Notifications]
-    E --> K[AI Gateway]
-```
-
-## 4. Backend module structure
+Aera is a **modular monolith**: one Flutter app (staff-facing, mobile-first), one customer-facing portal web surface served by the same backend, one Express 5 / TypeScript REST API, one PostgreSQL database (Prisma), and private object storage for photos/media. There are no microservices.
 
 ```text
-backend/
-  src/
-    app.ts
-    server.ts
-    config/
-    common/
-      errors/
-      http/
-      logging/
-      auth/
-      pagination/
-      validation/
-    modules/
-      auth/
-      companies/
-      members/
-      customers/
-      jobs/
-      scheduling/
-      quotes/
-      invoices/
-      payments/
-      files/
-      notifications/
-      activity/
-      ai/
-    db/
-      prisma.ts
-    routes/
-    workers/
-  prisma/
-    schema.prisma
-    migrations/
-  tests/
+┌─────────────────────────┐        ┌──────────────────────────┐
+│ Flutter app (staff)     │        │ Customer portal (web)    │
+│ Riverpod + go_router    │        │ served via /api/v1/portal│
+│ Android / iOS / web     │        │ grant link → session     │
+└───────────┬─────────────┘        └────────────┬─────────────┘
+            │  HTTPS, Bearer JWT                │ HTTPS, portal session token
+            ▼                                   ▼
+┌───────────────────────────────────────────────────────────────┐
+│ Express 5 API  (/api/v1)  — modular monolith                  │
+│ auth · companies · customers · requests · jobs · scheduling   │
+│ quotes · invoices · payments · portal · notifications · ai    │
+│ dashboard · tracking                                          │
+└───────┬───────────────┬──────────────────┬────────────────────┘
+        │ Prisma (pg     │ Supabase Storage │ Outbox workers:
+        │ driver adapter)│ (private bucket) │ email/SMS/push
+        ▼                ▼                  ▼
+┌──────────────┐  ┌─────────────┐   Resend (email) · TextBee (SMS)
+│ PostgreSQL   │  │ Job/request │   FCM (push) · Sentry (errors)
+│ (Supabase-   │  │ media       │   Google Gemini (AI — PARKED)
+│  hosted)     │  └─────────────┘   OpenStreetMap geo (osm-geo)
+└──────────────┘                    Payment provider port →
+                                    sandbox adapter only (see §7)
 ```
 
-Each feature module should be internally organized around:
+## 2. System boundaries
+
+| Boundary | What it is | Trust rule |
+|---|---|---|
+| Flutter staff app | The product for owners, dispatchers, technicians. Holds no business authority — it renders server state and submits commands. | Access JWT in the platform keystore (`flutter_secure_storage`); session kept server-side as rotating refresh sessions. |
+| Customer portal | Web surface for end customers of a shop: view job/request, approve quotes, pay, message, dispute, review. | **No customer accounts.** Access is a scoped, expiring `PortalAccessGrant` link (hashed token) exchanged for a `PortalSession`. See §6. |
+| Backend API | The only authority for business rules, authorization, money and state transitions (ADR-006). | Every route behind auth middleware + role checks except webhooks (signature-verified) and portal routes (session-verified). |
+| PostgreSQL | System of record (Supabase-hosted, accessed via Prisma with the `pg` driver adapter). | Tenant isolation in app queries + composite tenant FKs in schema. Supabase RLS is **not** the enforcement layer (see `docs/supabase_rls_decision.md` at HEAD). |
+| Object storage | Supabase Storage, private bucket: job photos, request attachments. | Access only via presigned uploads + server-side verification; no public URLs. |
+| External services | Resend (email), TextBee (SMS), FCM (push), Sentry (error reporting), OpenStreetMap-based geocoding (`osm-geo.service`), Google Gemini (AI assistant — PARKED), payment provider port (sandbox adapter only today). | All behind ports/adapters in code (`*.port.ts` / `*.adapter.ts`) so a provider can be swapped without touching domain services. |
+
+## 3. Technology decisions (as coded)
+
+- **Flutter** with Riverpod state management and `go_router` navigation; feature-first folder layout (see §9).
+- **Express 5 + TypeScript (strict)** REST API under `/api/v1`; Zod validation at boundaries; centralized error taxonomy (`common/errors.ts`); structured logging with request IDs (pino); Sentry instrumentation (`src/instrument.ts`).
+- **Prisma 7** over PostgreSQL, generated client in `backend/src/generated/prisma`; money as `BigInt` minor units (ADR-007).
+- **Custom JWT auth** — short-lived access tokens (signed with `jose`) + server-controlled rotating refresh sessions (ADR-005). Supabase is **not** used for auth.
+- **In-process background work:** the notification outbox, portal sweep, invoice reminders and payment-operation retries run inside the API process (queue/outbox tables in Postgres provide the durability boundary for outbox rows). Known risk, recorded in project memory: schedulers/queues are single-instance and the in-process queue is non-durable — do not design new features that assume a durable external queue exists.
+- **Deployment:** backend on AWS EC2 (Singapore), manual deploy (fetch/pull + restart; no Docker). Production API: `api.quantixlabs.live`. Customer portal is live at `portal.quantixlabs.live`. An EC2 deploy GitHub Actions workflow exists in the repo history (`80032f9`).
+
+## 4. Backend module map (real tree, `backend/src/modules/`)
+
+| Module | Responsibility |
+|---|---|
+| `auth` | Register/login, refresh-session rotation, password reset codes (`password-reset.service.ts`). |
+| `companies` | Company CRUD, team members/invitations (`member.service.ts`), onboarding (atomic all-or-nothing commit), OSM geocoding (`osm-geo.service.ts`). |
+| `customers` | Customer + service-address CRUD, archive/soft-delete. |
+| `requests` | Service-request lifecycle: state machine (`request.state.ts`), policy (`request.policy.ts`), conversation (`request.conversation.ts`), media + malware scanning (`request.media.ts`, `malware-scan.ts`), schemas. |
+| `scheduling` | Availability engine (`availability.engine.ts`), booking gate (`booking.gate.ts`), booking service (proposals/holds), schedule routes. |
+| `jobs` | Job lifecycle, status machine, policy (`job.policy.ts`), customer handshake (`handshake.service.ts`), notes/photos/parts/findings/change requests. |
+| `quotes` | Quote CRUD, send/approve/decline, acceptance snapshots, revision chains. |
+| `invoices` | Invoices, balance math (`invoice-balance.ts`), deposits (`deposit.service.ts`), refunds (`refund.service.ts`), disputes (`invoice-dispute.service.ts`), reminders (`invoice-reminder.service.ts`). |
+| `payments` | Payment operations (`payment-operation.service.ts`), checkout sessions (`payment-session.service.ts`), provider port (`payment.port.ts`), sandbox provider (`sandbox.provider.ts`), webhook routes. |
+| `portal` | Grants (`portal.grants.ts`), sessions (`portal.session.ts`), access policy (`portal.access.ts`), delivery tokens (`portal-delivery.service.ts`), sweep/deactivation (`portal-sweep.service.ts`), staff-side portal routes, customer workspace (`workspace.service.ts`). |
+| `notifications` | In-app notifications, device tokens, outbox (`notification-outbox.service.ts`), email templates, Resend adapter, TextBee SMS adapter, FCM push adapter. |
+| `dashboard` | Owner summary/today/alerts aggregations. |
+| `tracking` | Technician live-location updates and customer-visible tracking state. |
+| `ai` | Gemini conversation + typed tool calling (PARKED as a product feature — see §10). |
+| `common/` | `auth` (middleware, tokens, password), `money` (`money.service.ts`), `counters` (per-company numbering), `storage` (port + Supabase adapter with `verifyUpload`), `errors`, `logger`, `observability`, `rateLimit`. |
+
+Cross-cutting: feature flags in `backend/src/config/env.ts` gate whole subsystems at route-mount time in `src/app.ts` — e.g. `REQUESTS_ENABLED`, `BOOKING_ENABLED`, `WORKSPACE_PORTAL_ENABLED`, `PORTAL_REQUESTS_ENABLED`, `ONLINE_PAYMENTS_ENABLED`, `PAYMENT_OPERATIONS_ENABLED`, `DEPOSITS_ENABLED`, `COMPLETION_REVIEW_ENABLED`, `QUOTE_BEFORE_JOB_ENABLED`, `INVOICE_FROM_SCOPE_ENABLED`, `LIVE_TRACKING_ENABLED`, `NOTIFICATION_OUTBOX_ENABLED`, `INVOICE_REMINDERS_ENABLED`, `PORTAL_SWEEP_ENABLED`. A disabled subsystem's routes are simply not mounted (dedicated `*-disabled.test.ts` suites assert this).
+
+## 5. Multi-tenancy & authorization design
+
+- The tenant is `Company`. The access token carries the user + active company context; membership is verified server-side on every request — client-supplied company/role values are never trusted (rules.md §2/§6).
+- Authorization is layered: `authenticate` middleware → `requireRole(...roles)` per route (`common/auth/auth.middleware.ts`) → object-level checks in services/policies (e.g. `job.policy.ts`, `request.policy.ts`) so a user can only touch rows in their company and, for technicians, their assigned work where the policy requires it.
+- Schema-level backstop: composite foreign keys `(id, companyId)` across the request/job/quote/invoice/portal graph make cross-tenant references structurally impossible (see `schema.md`).
+- Test suites `tenancy.test.ts`, `tenant-integrity.test.ts`, `tenant-referential-integrity.test.ts`, `route-authorization.test.ts`, `critical-authorization.test.ts` guard this.
+
+## 6. Portal design (as coded, ADR-016/018/020)
+
+1. Staff issue a `PortalAccessGrant` for a customer, scoped `JOB` (one job) or `WORKSPACE` (the customer's whole workspace with that company). The link token is stored **only as a hash**.
+2. Delivery: the notification outbox carries only the grant reference; a single-use `PortalDeliveryToken` is minted at send time and the plaintext exists only in the worker's memory during the send.
+3. The customer opens the link → grant is consumed → a `PortalSession` (hashed session token, expiry, revocation) is created. All portal API calls authenticate with the session, never with the raw link.
+4. Everything a portal session does is written to `PortalAuditEvent`. Quote acceptances and payment sessions created by a customer record the `portalSessionId`.
+5. Grants auto-deactivate (job completed/cancelled, max age, link unused, reissue) via the portal sweep; reasons are enumerated in `PortalDeactivationReason`.
+6. The legacy `CustomerPortalToken` (30-day token) is deprecated — retained for historical rows only; no new reads/writes (ADR-020).
+7. **Handshake:** verified arrival/completion is derived from the handshake (ADR-018). The 6-digit customer code is *derived, never stored*, from `PORTAL_CODE_SECRET` + job data (`handshake.service.ts`); failed attempts are counted atomically with a lockout (`handshakeFailedAttempts`, `handshakeLockedUntil`, `HANDSHAKE_MAX_ATTEMPTS`), and failure bookkeeping commits before the error is thrown so parallel wrong codes cannot bypass the lockout.
+
+## 7. Payments design (as coded — read carefully)
+
+Payments are the most deliberately engineered part of the codebase:
+
+- **Ledger vs operation:** a `Payment` row is the immutable ledger entry. Every attempt first creates a `PaymentOperation` with a caller-supplied idempotency key; `@@unique([companyId, idempotencyKey])` on operations is the single choke point that makes retries safe. Operation states: `PENDING → PROCESSING → PROVIDER_ACCEPTED → COMPLETED / FAILED`, with `retryCount`/`nextRetryAt` for worker retries.
+- **Provider port:** `payment.port.ts` defines `PaymentProvider` (`recordPayment`, optional `createCheckout`, `verifyWebhook`, `refund`). Business code never talks to a PSP directly.
+- **Reality at this commit:** the **only** implemented adapter is the sandbox provider — an in-memory test double whose checkout page lives on Aera's own API and which exercises the same settlement path a signed webhook would. It is selected only when `PAYMENT_PROVIDER=sandbox` and is documented in code as dev/test only. **No real payment gateway (Stripe or other) is integrated yet**; choosing one is open owner decision D-1. Online checkout is also behind `ONLINE_PAYMENTS_ENABLED`.
+- **Manual recording is fully supported** and is the production-real path today: staff record CASH/CARD/BANK_TRANSFER/OTHER payments through the same operation pipeline (source `STAFF`), so the ledger, idempotency and invoice-balance math are identical regardless of channel.
+- **Webhooks:** mounted *before* the JSON body parser in `app.ts` (raw body needed for HMAC signature verification, 300s timestamp tolerance in the sandbox adapter); events are deduplicated by `@@unique([provider, eventId])` in `ProviderWebhookEvent`.
+- **Invoice balance** is recomputed centrally (`invoice-balance.ts`); invoice status derives from totals (`DRAFT/ISSUED/PARTIALLY_PAID/PAID/VOID/OVERDUE`).
+- **Deposits:** quotes can require a deposit (FIXED minor units or PERCENT basis points); the deposit amount is computed at quote-send time and frozen into `QuoteAcceptance`; deposit invoices are a separate `InvoiceKind` and credits move between invoices via `InvoiceCreditApplication` (ADR-015).
+- **Refunds & disputes:** refunds are first-class rows with provider idempotency keyed by the refund row id; disputes are a full state machine with an event log.
+
+## 8. Core flows as the code implements them
+
+### 8.1 Service-request-first lifecycle (ADR-011/012/013)
+```text
+ServiceRequest (SUBMITTED)
+  → NEEDS_INFO ⇄ conversation + uploads (portal or staff)
+  → QUOTING → quote(s) created from the request (Quote.serviceRequestId)
+  → QUOTED → customer accepts (QuoteAcceptance snapshot) → ACCEPTED
+  → Job created (Job.serviceRequestId, or Job.sourceQuoteId when spawned by a quote)
+  → scheduling: AppointmentProposal windows → pick → AppointmentHold → confirmed slot
+  → Job execution → Invoice (Invoice.serviceRequestId keeps the thread)
+```
+Cardinality rules (ADR-013): a request can have many quotes and jobs over its life; a quote spawns at most one job via `sourceQuoteId`; an invoice attaches to at most one job (`@@unique([companyId, jobId])`).
+
+### 8.2 Classic staff flow (still fully supported)
+```text
+Customer → Job (direct, STAFF) → Quote (optional, JobQuotes) → Schedule/Dispatch
+→ Technician execution → Invoice → Payment → Review
+```
+Steps are flexible: a job does not require a quote (quote-before-job is a flag, `QUOTE_BEFORE_JOB_ENABLED`), and a quote does not require a job (`basisJobId` links a quote to the diagnostic job it came from).
+
+### 8.3 Job state machine
+`NEW → QUOTING → SCHEDULED → EN_ROUTE → IN_PROGRESS → WAITING_PARTS → COMPLETED / CANCELLED`, every transition written to `JobStatusHistory` with actor + reason. Completion may require review (`Company.requireCompletionReview` + `Job.reviewState`, ADR-017) and/or customer handshake verification (§6.7). Completing a job can generate the draft invoice from the approved quote or logged parts (technician completion screen).
+
+### 8.4 Scheduling
+The availability engine combines company business hours, technician working hours, time off, skills, existing jobs, holds and the company's `travelBufferMinutes` and `serviceRadiusKm`/zones. Two booking modes per company: `DISPATCHER_CONFIRMS` (staff propose/confirm) and `SELF_SERVE_WINDOWS` (customer picks from proposed windows via portal). Booking is additive and server-authoritative (ADR-018 in the repo's numbering — see CHANGES.md note on ADR numbering).
+
+## 9. Flutter codebase layout (real tree)
 
 ```text
-route → controller → service → repository → database
-                    ↘ integrations
+lib/
+  main.dart
+  core/
+    config/      app_config
+    network/     api_client, api_response, portal client factory (io/web)
+    router/      app_router (go_router), route_guard, app_scaffold
+    theme/       aera_colors, aera_typography, aera_spacing, aera_radii, aera_theme
+    widgets/     aera_button, aera_card, aera_metric_card, aera_status_chip,
+                 aera_text_field, aera_app_bar, aera_bottom_nav, dialogs
+    utils/       map links, sentry scrubbing
+  features/      (each: data/ repositories, providers/ Riverpod state, screens/widgets)
+    auth · onboarding · dashboard · calendar · customers · jobs · requests
+    quotes · invoices · technician · field · team · settings · portal
+    ai (parked) · more
+test/            widget/feature tests (e.g. portal bootstrap, requests screen)
 ```
+Maps are OpenStreetMap (`flutter_map` + `latlong2`); device location via `geolocator` (technician tracking); photos via `image_picker`; crash reporting via Sentry with PII scrubbing (`sentry_scrub.dart`).
 
-Controllers should be thin. Business rules live in services/domain logic, not HTTP handlers.
+**Offline — honest current state:** there is **no offline job-completion outbox in the Flutter app today**. Code search at this commit finds offline handling limited to session-preservation on network failure in `api_client.dart` (a network error does not log the user out). Offline-first technician execution is a **PLANNED V1 build** (see `phases.md`), not an existing capability — do not describe it as built.
 
-## 5. Multi-tenancy model
+## 10. AI — parked, and V2 direction
 
-Every request resolves:
+- **In-app assistant (PARKED):** `modules/ai` implements Gemini conversations with typed, company-scoped tools (ADR-010: the model is a tool caller, never an authority; it receives no direct DB access). The product decision (Dec 2026) parks this feature — it exists in code and tests but is not V1 scope and must not be extended or marketed until un-parked by an explicit decision.
+- **V2 (planned):** the missed-call voice agent (Retell + n8n today, standalone) integrates into Aera's API — availability, customer, request/job creation — as a later phase. Nothing of that integration exists in this codebase yet.
 
-```text
-access token
-  ↓
-user id
-  ↓
-company membership
-  ↓
-role
-  ↓
-company id
-```
+## 11. Architecture rules (binding summary — full text in rules.md)
 
-Services must require `companyId` explicitly. Repositories must scope queries by `companyId` unless the operation is truly global.
-
-Never trust a `companyId` supplied by the Flutter client.
-
-## 6. Authentication
-
-Access token:
-- Short-lived.
-- Contains user/session identity, not sensitive business data.
-
-Refresh token:
-- Long-lived.
-- Stored server-side as a hash/identifier so sessions can be revoked.
-- Rotated on use.
-
-Security:
-- Rate-limit login.
-- Generic credential error messages.
-- Revoke refresh session on suspicious reuse.
-
-## 7. Authorization
-
-Use RBAC plus ownership/assignment checks.
-
-Example:
-
-```text
-owner
-  → all company resources
-
-dispatcher
-  → customers, jobs, schedule, quotes, invoices
-  → cannot modify company security/billing settings unless granted
-
-technician
-  → assigned jobs
-  → own execution records
-  → limited customer data
-```
-
-Authorization must be evaluated against the database record, not only a role string from the client.
-
-## 8. Job state machine
-
-```text
-NEW
- ↓
-QUOTING ──→ SCHEDULED
-              ↓
-           EN_ROUTE
-              ↓
-         IN_PROGRESS
-          ↙       ↘
-WAITING_PARTS    COMPLETED
-    ↓
-IN_PROGRESS
-
-Any active state → CANCELLED (subject to permission)
-```
-
-Every transition records actor, timestamp, previous state, new state, and optional reason.
-
-## 9. Transaction boundaries
-
-Use database transactions when one business action spans multiple writes.
-
-Examples:
-
-- quote approval + job activation;
-- job completion + invoice creation;
-- payment record + invoice balance update;
-- company creation + owner membership;
-- invite acceptance + membership creation.
-
-The unit must commit together or roll back together. Prisma documents this transaction pattern, and PostgreSQL provides defined transaction isolation behavior. citehttps://www.prisma.io/docs/orm/prisma-client/queries/transactionshttps://www.postgresql.org/docs/current/transaction-iso.html
-
-## 10. API versioning
-
-Base path:
-
-```text
-/api/v1
-```
-
-Envelope:
-
-```json
-{
-  "data": {},
-  "meta": {}
-}
-```
-
-Errors:
-
-```json
-{
-  "error": {
-    "code": "JOB_NOT_FOUND",
-    "message": "Job not found"
-  },
-  "requestId": "..."
-}
-```
-
-## 11. Deployment shape
-
-Portfolio deployment:
-
-```text
-Flutter APK / TestFlight
-        ↓
-HTTPS
-        ↓
-Node API service
-        ↓
-Managed PostgreSQL
-        ↓
-Object storage
-```
-
-Production evolution:
-
-```text
-CDN / WAF
-   ↓
-API instances
-   ↓
-PostgreSQL + connection pooling
-   ↓
-Redis/queue
-   ↓
-workers
-```
-
-## 12. Architecture rules
-
-- No SQL/database calls from Flutter.
-- No business logic in UI widgets.
-- No direct Prisma calls from controllers.
-- No unvalidated request body.
-- No cross-tenant query without explicit authorization.
-- No hidden global mutable state.
-- No network call in a tight Flutter build loop.
-- No synchronous waiting for non-critical notifications/AI work.
-
----
-
-# API Contract
-
-
-## 1. Base URL
-
-```text
-/api/v1
-```
-
-## 2. Authentication endpoints
-
-```text
-POST   /auth/register
-POST   /auth/login
-POST   /auth/refresh
-POST   /auth/logout
-GET    /auth/me
-```
-
-## 3. Company/team
-
-```text
-POST   /companies
-GET    /companies/:companyId
-GET    /companies/:companyId/members
-POST   /companies/:companyId/invitations
-PATCH  /companies/:companyId/members/:memberId
-DELETE /companies/:companyId/members/:memberId
-```
-
-The client should not choose an arbitrary tenant context. Company access is derived from authenticated membership and validated server-side.
-
-## 4. Customers
-
-```text
-GET    /customers
-POST   /customers
-GET    /customers/:customerId
-PATCH  /customers/:customerId
-DELETE /customers/:customerId
-GET    /customers/:customerId/jobs
-```
-
-Supported query patterns:
-
-```text
-?page=1&pageSize=20&search=sarah&status=ACTIVE
-```
-
-Use cursor pagination later for very large histories.
-
-## 5. Jobs
-
-```text
-GET    /jobs
-POST   /jobs
-GET    /jobs/:jobId
-PATCH  /jobs/:jobId
-POST   /jobs/:jobId/assign
-POST   /jobs/:jobId/status
-POST   /jobs/:jobId/notes
-POST   /jobs/:jobId/photos/presign
-POST   /jobs/:jobId/complete
-GET    /jobs/:jobId/history
-```
-
-Status mutation should be an explicit command rather than allowing clients to patch arbitrary status fields.
-
-## 6. Scheduling
-
-```text
-GET    /schedule?date=YYYY-MM-DD
-POST   /jobs/:jobId/schedule
-POST   /jobs/:jobId/reschedule
-```
-
-Booking is an additive, feature-gated surface. `BOOKING_ENABLED=false` leaves
-the legacy schedule contract unchanged.
-
-```text
-GET    /booking/config
-PATCH  /booking/config
-GET    /booking/queue
-GET    /booking/availability
-POST   /booking/proposals
-POST   /booking/proposals/:proposalId/pick
-POST   /booking/holds
-POST   /booking/holds/:holdId/confirm
-```
-
-Availability is calculated as technician capacity from server-owned working
-hours, time off, existing jobs, active holds and travel buffers. Holds expire
-after ten minutes. Confirmation takes a per-company-day PostgreSQL advisory
-transaction lock, rechecks conflicts, and updates the job and hold atomically.
-The pure capacity engine accepts instants from the API boundary and never
-performs database reads.
-
-## 7. Quotes
-
-```text
-POST   /quotes
-GET    /quotes
-GET    /quotes/:quoteId
-POST   /quotes/:quoteId/send
-GET    /quotes/shared/:shareToken
-POST   /quotes/shared/:shareToken/respond
-```
-
-Quote creation calculates line totals, tax, discount, and total server-side.
-Shared responses are customer-facing and create immutable approval events. An
-approved quote remains attached to its existing job; scheduling continues that
-job rather than creating a duplicate record.
-
-## 8. Invoices/payments
-
-```text
-GET    /invoices
-GET    /invoices/:invoiceId
-POST   /invoices/from-job/:jobId
-POST   /invoices/:invoiceId/issue
-POST   /invoices/:invoiceId/payments
-GET    /invoices/:invoiceId/payments
-```
-
-Payment mutations require an `Idempotency-Key` header. Invoice generation is
-unique per company/job, and payment recording rejects amounts above the current
-balance inside the same transaction that updates invoice state.
-
-## 9. Customer portal
-
-```text
-POST /customers/:customerId/portal-access        (staff: issue workspace link)
-POST /portal/exchange                            (single-use link → session)
-GET  /portal/me | /requests | /quotes | /jobs | /invoices   (workspace reads)
-GET  /portal/job                                 (legacy JOB-scope snapshot)
-```
-
-Portal links are exchanged once for a session scoped to either a single job
-(legacy JOB grant) or a whole customer workspace within one company
-(WORKSPACE grant). The workspace surface ships behind
-`WORKSPACE_PORTAL_ENABLED` and is off by default until its release gate.
-Sessions expose only the session customer's own records; cross-tenant and
-cross-customer reads return 404. Legacy `CustomerPortalToken` rows and
-`Quote.shareToken` are deprecated (ADR-020) and must not be read by new code.
-
-## 9. Dashboard
-
-```text
-GET /dashboard/summary
-GET /dashboard/today
-GET /dashboard/alerts
-```
-
-Do not create a giant dashboard endpoint returning the entire database. Query only the data the screen actually needs.
-
-## 10. AI
-
-```text
-POST /ai/conversations
-GET  /ai/conversations
-GET  /ai/conversations/:conversationId
-POST /ai/conversations/:conversationId/messages
-```
-
-AI server architecture:
-
-```text
-Flutter
-  ↓
-POST message
-  ↓
-AI service
-  ↓
-authorized tools
-  ↓
-scoped application services
-  ↓
-PostgreSQL
-```
-
-The model never receives raw database credentials.
-
-## 11. Error taxonomy
-
-Examples:
-
-```text
-AUTH_INVALID_CREDENTIALS
-AUTH_SESSION_EXPIRED
-AUTH_FORBIDDEN
-TENANT_ACCESS_DENIED
-RESOURCE_NOT_FOUND
-VALIDATION_FAILED
-JOB_INVALID_STATUS_TRANSITION
-QUOTE_ALREADY_DECIDED
-INVOICE_ALREADY_VOID
-PAYMENT_DUPLICATE
-RATE_LIMITED
-INTERNAL_ERROR
-```
-
-## 12. Idempotency
-
-For retry-sensitive writes:
-
-```http
-Idempotency-Key: 6f4c...
-```
-
-Server stores the key and resulting operation state for an appropriate retention period.
-
-Especially important for:
-- payment recording;
-- invoice issuing;
-- customer-visible message sending;
-- job completion if completion triggers invoice creation.
-
----
-
-# Architecture Decision Records
-
-## ADR-018 — Booking is additive and server-authoritative
-
-**Context:** Existing companies use the legacy schedule endpoints, while Phase
-5 needs proposals, holds and customer-selectable windows.
-
-**Decision:** Add `/booking` behind `BOOKING_ENABLED`, retain `/schedule`
-unchanged, and make availability, conflict checks and booking mode decisions
-server-authoritative. The default mode is `DISPATCHER_CONFIRMS`.
-
-**Rejected alternatives:** Replacing the existing schedule API would risk
-breaking dispatch workflows; client-side conflict checks cannot guarantee
-correctness under concurrent confirmation.
-
-**Consequences:** New booking tables can be deployed additively and enabled
-per environment. Confirmation is serialized by company and local calendar day.
-
-**Revisit trigger:** Replace the in-process expiry sweep with a durable worker
-when booking volume or multi-instance scheduling requires it.
-
-
-## ADR-001 — Modular monolith first
-
-**Decision:** Use one Node.js backend deployable as one service, internally divided into modules.
-
-**Why:** The product is early-stage and needs speed of development, clear ownership of business rules, and low operational complexity. Microservices would add networking, deployment, observability, and consistency problems before the product needs them.
-
-**Revisit when:** separate scaling/security/deployment requirements are demonstrated by measurements or organizational needs.
-
-## ADR-002 — PostgreSQL over document database
-
-**Decision:** PostgreSQL.
-
-**Why:** Jobs, customers, schedules, quotes, invoices, payments, memberships, and audit history are relational and transaction-heavy. Strong constraints and transactional semantics are valuable.
-
-## ADR-003 — Prisma as ORM
-
-**Decision:** Prisma.
-
-**Why:** Strong TypeScript developer experience, migrations, schema-first workflow and transaction support. Keep SQL knowledge as part of engineering competence; the ORM is not a replacement for database reasoning.
-
-## ADR-004 — REST API
-
-**Decision:** Versioned REST under `/api/v1`.
-
-**Why:** Easy to inspect, debug, document and integrate with Flutter and future web/admin clients. GraphQL is unnecessary for the first product version.
-
-## ADR-005 — JWT access + server-controlled refresh sessions
-
-**Decision:** Short-lived access tokens plus revocable rotating refresh sessions.
-
-**Why:** Mobile clients need persistent sessions while the company needs session revocation and security controls.
-
-## ADR-006 — Server-authoritative business rules
-
-**Decision:** Flutter is never authoritative for money, permissions, workflow transitions, or tenant scope.
-
-**Why:** Clients can be modified, intercepted or out of date. Server-side invariants protect the business.
-
-## ADR-007 — Integer minor-unit money
-
-**Decision:** Store money as integer minor units and an explicit ISO-like currency code.
-
-**Why:** Avoid floating-point rounding problems in billing logic.
-
-## ADR-008 — Object storage for photos
-
-**Decision:** Store photos outside PostgreSQL; store metadata/object keys in PostgreSQL.
-
-**Why:** Keeps relational data compact and allows storage/CDN optimization.
-
-## ADR-009 — Async side effects
-
-**Decision:** Notifications, AI enrichment, and other slow secondary work should use an async abstraction.
-
-**Why:** Primary user actions should not fail because a notification provider is temporarily unavailable.
-
-Notification delivery uses a channel-aware outbox when `NOTIFICATION_OUTBOX_ENABLED`
-is enabled. Each recipient and channel (in-app, email, push, and SMS) has its own
-dedupe key, retry state, and provider outcome, so a failed provider cannot block
-the other channels or the business transaction. The outbox worker re-checks
-active company membership before delivery and treats provider failures as
-background errors.
-
-## ADR-010 — AI is a tool caller, not an authority
-
-**Decision:** AI may read data only through authorized tools and may never receive direct database access. Sensitive mutations require explicit typed commands with authorization.
-
-**Why:** Prevents prompt injection and model output from becoming an authorization mechanism.
-
-## ADR-011 — Service requests precede operational jobs
-
-**Context:** Work can begin from phone intake, a customer request, an inspection, or a direct staff dispatch.
-
-**Decision:** `ServiceRequest` is the parent intake record. Quotes and jobs may attach to it, while direct staff jobs create an accepted `STAFF_DIRECT` request in the same transaction.
-
-**Rejected:** Making Job the intake record would conflate a request, a quote and booked work.
-
-**Consequence:** Request status is independently auditable and job existence is derived from related jobs.
-
-**Revisit when:** A future workflow needs a separate intake aggregate.
-
-## ADR-012 — Request state machine and inspection flag
-
-**Decision:** Service requests use explicit SUBMITTED, NEEDS_INFO, QUOTING, QUOTED, ACCEPTED, DECLINED, EXPIRED, CANCELLED and CLOSED states. `requiresInspection` is a boolean, not a state.
-
-**Why:** Inspection is a routing requirement and must not create a second state machine.
-
-**Revisit when:** Inspection develops independent lifecycle requirements.
-
-## ADR-013 — Request, quote and job cardinality
-
-**Decision:** One request can have many quotes and jobs. `Quote.jobId` remains the job advanced or changed by that quote; `basisJobId` identifies an informational diagnostic basis.
-
-**Consequence:** Revisions and diagnostic-to-repair flows do not overwrite history.
-
-## ADR-014 — Immutable sent quotes and revision chains
-
-**Decision:** A sent quote is immutable. Revisions create a new quote linked by `supersedesQuoteId`; totals are recomputed server-side.
-
-**Revisit when:** A versioned commercial-document subsystem replaces the current quote model.
-
-## ADR-015 — Separate deposit invoice and explicit credits
-
-**Decision:** Deposits are separate invoices and later credits are explicit invoice-credit rows. Payments remain immutable.
-
-**Rejected:** Loosening Payment-to-Invoice ownership or editing payment records.
-
-## ADR-016 — Workspace scope is customer/company based
-
-**Decision:** A workspace grant authenticates one customer relationship within one company. Legacy job-scoped portal grants remain isolated until deprecation.
-
-**Revisit when:** Multi-contact or property-manager accounts are introduced.
-
-## ADR-017 — Completion review is a field, not a job status
-
-**Decision:** Keep the existing eight job statuses and represent review with `reviewState`. This preserves existing scheduling, dashboard and portal behavior.
-
-**Revisit when:** Completion review needs independent scheduling semantics.
-
-## ADR-018 — Verified arrival is derived from the handshake
-
-**Decision:** The customer handshake timestamp is exposed as `arrivedVerifiedAt`; no ARRIVED status is added to the job state machine.
-
-**Why:** Arrival is a verified fact used by staff, technicians and customers, while the existing eight-state workflow remains stable.
-
-**Revisit when:** Arrival needs a separate operational workflow with independent transitions.
-
-## ADR-019 — Invoice lines retain their approved scope source
-
-**Decision:** Final invoice items store a nullable source type and source id. Approved quote items and job parts are distinguishable from manual lines, and invoice generation remains behind the existing completion and review gates.
-
-**Why:** Server-side provenance prevents unapproved field work from silently becoming customer charges while preserving the current manual-payment pipeline.
-
-**Revisit when:** Change-order authorization becomes a separate financial aggregate in the payments phase.
-
-## ADR-020 — Legacy portal tokens are deprecated, not removed
-
-**Decision:** `CustomerPortalToken` and `Quote.shareToken` are deprecated in favour of `PortalAccessGrant` link tokens exchanged for `PortalSession`s. Existing rows and live job-scoped links keep working unchanged; staff may still issue job links until the workspace rollout gate. No new code may read the deprecated fields.
-
-**Why:** Removing them would break live customer links; keeping both paths indefinitely would split the authorization surface.
-
-**Revisit when:** All legacy job links have expired and usage telemetry shows zero reads of the deprecated fields.
-
-## Architecture ownership
-
-This file owns system boundaries, technology choices, module structure, tenancy and authorization architecture, job-state architecture, transactions, REST API conventions, deployment, and ADRs. Coding standards and verification gates belong in `rules.md`.
-
-## v2 architecture (Phases 1–8)
-
-- Lifecycle is backend-authoritative: `request → quote → job → invoice → payment`. Clients never supply totals, authorization decisions, or lifecycle transitions the server can derive.
-- Money is integer minor units (BigInt at the DB edge, serialized safely in DTOs); invoices recompute totals from line items at issue time.
-- Quote acceptance runs pluggable gates (`QUOTE_ACCEPTANCE_GATES`): `DepositGate` blocks job creation until the deposit invoice is paid; `BookingGate` enforces the company booking mode.
-- Scheduling uses an availability engine expanding wall-clock hours in `company.timezone`, advisory-lock-serialized hold confirmation, and idempotent job creation via `sourceQuoteId`.
-- Notifications are durable: `notificationPublisher` enqueues `NotificationOutbox` rows when `NOTIFICATION_OUTBOX_ENABLED`; a queue worker claims batches with conditional updates, applies exponential backoff, and dead-letters after max attempts. Portal links are minted at send time via `PortalDeliveryToken` — no plaintext token is persisted.
-- Tracking is polling-based (no WebSockets): technicians POST positions to a rate-limited endpoint only while EN_ROUTE; customers poll `GET /portal/jobs/:id/tracking`, which returns coordinates only when fresh (<2 min) and audits every read.
-- Payments go through a provider port (sandbox adapter shipped; production provider is owner decision D-1) with HMAC webhook verification, timestamp/replay checks, and a deduplicated `ProviderWebhookEvent` inbox.
-- Rollout is flag-ordered (`REQUESTS_ENABLED`, `WORKSPACE_PORTAL_ENABLED`, `QUOTE_BEFORE_JOB_ENABLED`, `BOOKING_ENABLED`, `COMPLETION_REVIEW_ENABLED`, `INVOICE_FROM_SCOPE_ENABLED`, `ONLINE_PAYMENTS_ENABLED`, `LIVE_TRACKING_ENABLED`, `NOTIFICATION_OUTBOX_ENABLED`); rollback is flag-off since the schema is additive. See `docs/phase_8_release_runbook.md`.
+Modular monolith first; server is the source of truth; tenant isolation on every query; money only as BigInt minor units; idempotency on money/scheduling mutations; integrations behind ports/adapters; no new subsystem without a feature flag where the existing pattern uses one; architecture changes are never made silently by a coding agent.

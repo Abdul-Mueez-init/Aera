@@ -187,8 +187,6 @@ ALTER TABLE "portal_access_grants" ADD CONSTRAINT "portal_access_grants_customer
 -- AddForeignKey
 ALTER TABLE "portal_access_grants" ADD CONSTRAINT "portal_access_grants_jobId_companyId_fkey" FOREIGN KEY ("jobId", "companyId") REFERENCES "jobs"("id", "companyId") ON DELETE CASCADE ON UPDATE CASCADE;
 
--- AddForeignKey
-ALTER TABLE "portal_access_grants" ADD CONSTRAINT "portal_access_grants_issuedBy_fkey" FOREIGN KEY ("issuedBy") REFERENCES "users"("id") ON DELETE SET NULL ON UPDATE CASCADE;
 
 -- AddForeignKey
 ALTER TABLE "portal_sessions" ADD CONSTRAINT "portal_sessions_grantId_companyId_fkey" FOREIGN KEY ("grantId", "companyId") REFERENCES "portal_access_grants"("id", "companyId") ON DELETE CASCADE ON UPDATE CASCADE;
