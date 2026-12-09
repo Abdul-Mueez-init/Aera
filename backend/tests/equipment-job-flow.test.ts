@@ -496,6 +496,28 @@ describe("job equipment — field flow", () => {
       .send({ make: "Hacked" });
     expect(patch.status).toBe(403);
   });
+
+  it("returns customerName on job equipment to office roles, never to technicians", async () => {
+    const created = await postJobUnit(techA.accessToken, jobId);
+    expect(created.status).toBe(201);
+    expect(created.body.data).not.toHaveProperty("customerName");
+    expect(created.body.data.serviceAddressLabel).toBe("Home");
+
+    const techList = await getJobUnits(techA.accessToken, jobId);
+    expect(techList.body.data.items.length).toBeGreaterThan(0);
+    for (const item of techList.body.data.items) {
+      expect(item).not.toHaveProperty("customerName");
+      expect(item.serviceAddressLabel).toBe("Home");
+    }
+
+    for (const staff of [ownerA, dispatcherA]) {
+      const list = await getJobUnits(staff.accessToken, jobId);
+      expect(list.body.data.items.length).toBeGreaterThan(0);
+      for (const item of list.body.data.items) {
+        expect(item.customerName).toBe("Pat Customer");
+      }
+    }
+  });
 });
 
 describe("PATCH /equipment/:id — clearing optional fields with null", () => {

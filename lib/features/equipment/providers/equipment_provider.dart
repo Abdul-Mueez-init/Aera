@@ -9,3 +9,11 @@ final jobEquipmentProvider = FutureProvider.autoDispose
       final repo = ref.watch(equipmentRepositoryProvider);
       return repo.listForJob(jobId);
     });
+
+/// A customer's units for the office view. Auto-disposed so units added in
+/// the field show up the next time the customer is opened.
+final customerEquipmentProvider = FutureProvider.autoDispose
+    .family<CustomerEquipment, String>((ref, customerId) async {
+      final repo = ref.watch(equipmentRepositoryProvider);
+      return repo.listForCustomer(customerId);
+    });

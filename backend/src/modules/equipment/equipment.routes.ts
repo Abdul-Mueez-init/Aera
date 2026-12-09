@@ -1,6 +1,7 @@
 import { Router, type Response } from "express";
 import { z } from "zod";
 import { requireAuth, requireRole } from "../../common/auth/auth.middleware.js";
+import type { AuthContext } from "../../common/auth/auth.types.js";
 import {
   createEquipment,
   createJobEquipment,
@@ -71,6 +72,26 @@ const listSchema = z.object({
 
 const idParamsSchema = z.object({ id: z.string().uuid() });
 
+// Customer records are office-only (/customers is closed to technicians), so
+// equipment responses must not hand out names another way. An allowlist, so
+// any other role gets no name. Apply it to every route a technician can reach.
+function forRole<T extends { customerName: string }>(
+  role: AuthContext["role"],
+  unit: T,
+) {
+  if (role === "OWNER" || role === "DISPATCHER") return unit;
+  const { customerName, ...rest } = unit;
+  void customerName; // destructured only to leave it out
+  return rest;
+}
+
+function listForRole<T extends { customerName: string }, M>(
+  role: AuthContext["role"],
+  list: { items: T[]; meta: M },
+) {
+  return { ...list, items: list.items.map((unit) => forRole(role, unit)) };
+}
+
 function sendValidationError(response: Response, error: z.ZodError) {
   response.status(422).json({
     error: {
@@ -91,12 +112,11 @@ router.get(
       return;
     }
 
-    response.status(200).json({
-      data: await listEquipment({
-        companyId: request.auth!.companyId,
-        ...parsed.data,
-      }),
+    const list = await listEquipment({
+      companyId: request.auth!.companyId,
+      ...parsed.data,
     });
+    response.status(200).json({ data: listForRole(request.auth!.role, list) });
   },
 );
 
@@ -128,9 +148,8 @@ router.get(
       return;
     }
 
-    response.status(200).json({
-      data: await getEquipment(request.auth!.companyId, params.data.id),
-    });
+    const unit = await getEquipment(request.auth!.companyId, params.data.id);
+    response.status(200).json({ data: forRole(request.auth!.role, unit) });
   },
 );
 
@@ -193,9 +212,8 @@ jobEquipmentRouter.get(
       return;
     }
 
-    response.status(200).json({
-      data: await listJobEquipment(request.auth!, params.data.jobId),
-    });
+    const list = await listJobEquipment(request.auth!, params.data.jobId);
+    response.status(200).json({ data: listForRole(request.auth!.role, list) });
   },
 );
 
@@ -215,13 +233,12 @@ jobEquipmentRouter.post(
       return;
     }
 
-    response.status(201).json({
-      data: await createJobEquipment(
-        request.auth!,
-        params.data.jobId,
-        parsed.data,
-      ),
-    });
+    const unit = await createJobEquipment(
+      request.auth!,
+      params.data.jobId,
+      parsed.data,
+    );
+    response.status(201).json({ data: forRole(request.auth!.role, unit) });
   },
 );
 

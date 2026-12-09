@@ -12,6 +12,7 @@ import '../../core/widgets/aera_button.dart';
 import '../../core/widgets/aera_card.dart';
 import '../../core/widgets/aera_status_chip.dart';
 import '../../core/widgets/aera_text_field.dart';
+import '../equipment/widgets/customer_equipment_section.dart';
 import 'data/customers_repository.dart';
 import 'providers/customers_provider.dart';
 
@@ -166,6 +167,12 @@ class _CustomerDetailScreenState extends ConsumerState<CustomerDetailScreen> {
               _ProfileHeader(customer: customer),
               const SizedBox(height: 14),
               _AddressesCard(customer: customer),
+              const SizedBox(height: 14),
+              CustomerEquipmentSection(
+                customerId: customer.id,
+                addresses: customer.serviceAddresses,
+                canAddUnits: customer.status == 'ACTIVE',
+              ),
               const SizedBox(height: 14),
               _RecentJobsCard(customerId: customer.id),
               const SizedBox(height: 14),

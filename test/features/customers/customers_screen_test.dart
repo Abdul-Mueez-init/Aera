@@ -1,10 +1,22 @@
+import 'package:aera/core/network/api_client.dart';
+import 'package:aera/features/auth/providers/auth_provider.dart';
 import 'package:aera/features/customers/customer_detail_screen.dart';
 import 'package:aera/features/customers/customers_screen.dart';
 import 'package:aera/features/customers/data/customers_repository.dart';
 import 'package:aera/features/customers/providers/customers_provider.dart';
+import 'package:aera/features/equipment/data/equipment_repository.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+/// Keeps the detail screen's Equipment section off the network.
+class _NoEquipment extends EquipmentRepository {
+  _NoEquipment() : super(ApiClient(baseUrl: 'http://test.local'));
+
+  @override
+  Future<CustomerEquipment> listForCustomer(String customerId) async =>
+      const CustomerEquipment(units: [], total: 0);
+}
 
 void main() {
   testWidgets('CustomersScreen renders empty state when no customers exist',
@@ -117,6 +129,8 @@ void main() {
               .overrideWith((ref) => Future.value(detailedCustomer)),
           customerJobsProvider('cust-1')
               .overrideWith((ref) => Future.value(emptyJobs)),
+          equipmentRepositoryProvider.overrideWithValue(_NoEquipment()),
+          currentRoleProvider.overrideWithValue('OWNER'),
         ],
         child: const MaterialApp(
           home: CustomerDetailScreen(customerId: 'cust-1'),

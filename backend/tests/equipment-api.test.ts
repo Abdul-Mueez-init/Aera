@@ -74,6 +74,7 @@ function bearer(token: string) {
 async function createCustomerWithAddress(
   accessToken: string,
   firstName: string,
+  label = "Home",
 ) {
   const customer = await request(app)
     .post("/api/v1/customers")
@@ -86,7 +87,7 @@ async function createCustomerWithAddress(
     .post(`/api/v1/customers/${customerId}/addresses`)
     .set(bearer(accessToken))
     .send({
-      label: "Home",
+      label,
       line1: "1 Main St",
       city: "Austin",
       countryCode: "US",
@@ -403,6 +404,109 @@ describe("equipment API — validation", () => {
 
     const row = await prisma.equipment.findUniqueOrThrow({ where: { id } });
     expect(row.companyId).toBe(owner.companyId);
+  });
+});
+
+describe("equipment API — customer name and address label", () => {
+  it("returns each unit's own customerName and serviceAddressLabel on list and get", async () => {
+    const owner = await registerOwner("eq-labels");
+    const ann = await createCustomerWithAddress(owner.accessToken, "Ann");
+    const bo = await createCustomerWithAddress(
+      owner.accessToken,
+      "Bo",
+      "Lake cabin",
+    );
+    const annUnit = await createUnit(owner.accessToken, unit(ann));
+    const boUnit = await createUnit(owner.accessToken, unit(bo));
+
+    const list = await request(app)
+      .get("/api/v1/equipment")
+      .set(bearer(owner.accessToken));
+    expect(list.status).toBe(200);
+    const byId = new Map(
+      list.body.data.items.map((item: { id: string }) => [item.id, item]),
+    );
+    expect(byId.get(annUnit)).toMatchObject({
+      customerName: "Ann Customer",
+      serviceAddressLabel: "Home",
+    });
+    expect(byId.get(boUnit)).toMatchObject({
+      customerName: "Bo Customer",
+      serviceAddressLabel: "Lake cabin",
+    });
+
+    const single = await request(app)
+      .get(`/api/v1/equipment/${boUnit}`)
+      .set(bearer(owner.accessToken));
+    expect(single.body.data).toMatchObject({
+      customerName: "Bo Customer",
+      serviceAddressLabel: "Lake cabin",
+    });
+    // The joined rows are flattened, never passed through.
+    expect(single.body.data).not.toHaveProperty("customer");
+    expect(single.body.data).not.toHaveProperty("serviceAddress");
+  });
+
+  it("omits customerName for a TECHNICIAN on list and get, keeping the label", async () => {
+    const owner = await registerOwner("eq-labels-tech");
+    const dispatcher = await inviteAndAccept(
+      owner.accessToken,
+      "DISPATCHER",
+      "Dana",
+    );
+    const tech = await inviteAndAccept(owner.accessToken, "TECHNICIAN", "Tia");
+    const target = await createCustomerWithAddress(owner.accessToken, "Pat");
+    const equipmentId = await createUnit(owner.accessToken, unit(target));
+
+    const read = async (accessToken: string) => {
+      const list = await request(app)
+        .get("/api/v1/equipment")
+        .set(bearer(accessToken));
+      const single = await request(app)
+        .get(`/api/v1/equipment/${equipmentId}`)
+        .set(bearer(accessToken));
+      expect(list.status).toBe(200);
+      expect(single.status).toBe(200);
+      expect(list.body.data.items).toHaveLength(1);
+      return [list.body.data.items[0], single.body.data];
+    };
+
+    for (const body of await read(tech.accessToken)) {
+      expect(body).not.toHaveProperty("customerName");
+      expect(body.serviceAddressLabel).toBe("Home");
+    }
+    for (const token of [owner.accessToken, dispatcher.accessToken]) {
+      for (const body of await read(token)) {
+        expect(body.customerName).toBe("Pat Customer");
+      }
+    }
+  });
+
+  it("never exposes another company's customer name or address label", async () => {
+    const ownerA = await registerOwner("eq-labels-a");
+    const ownerB = await registerOwner("eq-labels-b");
+    const targetA = await createCustomerWithAddress(
+      ownerA.accessToken,
+      "Secret",
+      "Private villa",
+    );
+    const targetB = await createCustomerWithAddress(ownerB.accessToken, "Bob");
+    const unitA = await createUnit(ownerA.accessToken, unit(targetA));
+    await createUnit(ownerB.accessToken, unit(targetB));
+
+    const list = await request(app)
+      .get("/api/v1/equipment")
+      .set(bearer(ownerB.accessToken));
+    const get = await request(app)
+      .get(`/api/v1/equipment/${unitA}`)
+      .set(bearer(ownerB.accessToken));
+
+    expect(list.body.data.items).toHaveLength(1);
+    expect(get.status).toBe(404);
+    for (const body of [list.body, get.body]) {
+      expect(JSON.stringify(body)).not.toContain("Secret");
+      expect(JSON.stringify(body)).not.toContain("Private villa");
+    }
   });
 });
 

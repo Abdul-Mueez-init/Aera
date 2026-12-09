@@ -98,6 +98,10 @@ function equipmentSelect() {
     notes: true,
     createdAt: true,
     updatedAt: true,
+    // Display fields only. Both relations are composite FKs that include
+    // companyId, so they can never resolve to another company's row.
+    customer: { select: { firstName: true, lastName: true } },
+    serviceAddress: { select: { label: true } },
   } as const;
 }
 
@@ -105,13 +109,23 @@ function equipmentSelect() {
  * `installDate` is a SQL DATE. Prisma hands it back as a Date at UTC
  * midnight; return it as the same `YYYY-MM-DD` string the API accepts so a
  * client never has to reason about time zones for a calendar date.
+ *
+ * The joined customer and address are flattened to `customerName` and
+ * `serviceAddressLabel`; the nested rows are not exposed.
  */
-function present<T extends { installDate: Date | null }>(row: T) {
+function present<
+  T extends {
+    installDate: Date | null;
+    customer: { firstName: string; lastName: string };
+    serviceAddress: { label: string };
+  },
+>(row: T) {
+  const { customer, serviceAddress, installDate, ...unit } = row;
   return {
-    ...row,
-    installDate: row.installDate
-      ? row.installDate.toISOString().slice(0, 10)
-      : null,
+    ...unit,
+    installDate: installDate ? installDate.toISOString().slice(0, 10) : null,
+    customerName: `${customer.firstName} ${customer.lastName}`.trim(),
+    serviceAddressLabel: serviceAddress.label,
   };
 }
 
