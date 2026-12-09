@@ -11,7 +11,10 @@ import { authRouter } from "./modules/auth/auth.routes.js";
 import { companyRouter } from "./modules/companies/company.routes.js";
 import { customerRouter } from "./modules/customers/customer.routes.js";
 import { dashboardRouter } from "./modules/dashboard/dashboard.routes.js";
-import { equipmentRouter } from "./modules/equipment/equipment.routes.js";
+import {
+  equipmentRouter,
+  jobEquipmentRouter,
+} from "./modules/equipment/equipment.routes.js";
 import { jobRouter } from "./modules/jobs/job.routes.js";
 import { schedulingRouter } from "./modules/scheduling/scheduling.routes.js";
 import { bookingRouter } from "./modules/scheduling/booking.routes.js";
@@ -148,6 +151,7 @@ export function buildApp() {
   app.use("/api/v1/equipment", equipmentRouter);
   app.use("/api/v1/jobs", jobRouter);
   app.use("/api/v1/jobs", trackingRouter);
+  app.use("/api/v1/jobs", jobEquipmentRouter);
   if (env.REQUESTS_ENABLED) {
     app.use("/api/v1/service-requests", requestRouter);
   }

@@ -1,3 +1,4 @@
+import type { AuthContext } from "../../common/auth/auth.types.js";
 import { AppError } from "../../common/errors.js";
 import { prisma } from "../../db/prisma.js";
 
@@ -24,23 +25,60 @@ export interface EquipmentInput {
   notes?: string;
 }
 
+/**
+ * The optional columns. On update, `null` clears the column and `undefined`
+ * means "not provided" (the column is left untouched). Create never needs
+ * `null` — the column default is already NULL — but accepts it harmlessly.
+ */
+export interface OptionalEquipmentFields {
+  serialNumber?: string | null;
+  /** Calendar date, `YYYY-MM-DD`. */
+  installDate?: string | null;
+  nameplatePhotoKey?: string | null;
+  notes?: string | null;
+}
+
+export type EquipmentUpdateInput = Partial<
+  Omit<EquipmentInput, keyof OptionalEquipmentFields>
+> &
+  OptionalEquipmentFields;
+
+/** A unit created from a job: customer and address come from the job. */
+export type JobEquipmentInput = Omit<
+  EquipmentInput,
+  "customerId" | "serviceAddressId"
+>;
+
 function cleanOptional(value: string | undefined): string | undefined {
   const cleaned = value?.trim();
   return cleaned || undefined;
 }
 
+/** `null` is an explicit "clear"; anything else follows `cleanOptional`. */
+function cleanClearable(value: string | null | undefined) {
+  return value === null ? null : cleanOptional(value);
+}
+
 /**
  * Cleaning rules for the optional columns, shared by create and update.
- * `undefined` means "not provided": Prisma leaves the column untouched on
- * update and uses the column default (NULL) on create. As with customers,
- * an optional field cannot be cleared through PATCH.
+ *
+ * Three states per field: `undefined` = not provided (Prisma leaves the
+ * column untouched on update, and uses the default NULL on create); `null` =
+ * clear the column; a string = set it. A blank string (`""` or whitespace)
+ * is treated as not provided, NOT as a clear — clients that mean "clear"
+ * must send `null`.
  */
-function optionalFields(input: Partial<EquipmentInput>) {
+function optionalFields(input: OptionalEquipmentFields) {
   return {
-    serialNumber: cleanOptional(input.serialNumber),
-    installDate: input.installDate ? new Date(input.installDate) : undefined,
-    nameplatePhotoKey: cleanOptional(input.nameplatePhotoKey),
-    notes: cleanOptional(input.notes),
+    serialNumber: cleanClearable(input.serialNumber),
+    installDate:
+      input.installDate === null
+        ? null
+        : input.installDate
+          ? new Date(input.installDate)
+          : undefined,
+    nameplatePhotoKey: cleanClearable(input.nameplatePhotoKey),
+    notes: cleanClearable(input.notes),
   };
 }
 
@@ -221,7 +259,7 @@ export async function createEquipment(
 export async function updateEquipment(
   companyId: string,
   equipmentId: string,
-  input: Partial<EquipmentInput>,
+  input: EquipmentUpdateInput,
 ) {
   const existing = await prisma.equipment.findFirst({
     where: { companyId, id: equipmentId, deletedAt: null },
@@ -273,4 +311,85 @@ export async function deleteEquipment(companyId: string, equipmentId: string) {
   if (result.count !== 1) {
     throw equipmentNotFound();
   }
+}
+
+/**
+ * Job-scoped access. A job is visible here to OWNER/DISPATCHER of its
+ * company, and to a technician only while assigned to it. A job that does
+ * not exist, belongs to another company, or is not this technician's all
+ * produce the same 404, so the response never reveals which it was.
+ */
+async function loadJobForEquipment(auth: AuthContext, jobId: string) {
+  const job = await prisma.job.findFirst({
+    where: { id: jobId, companyId: auth.companyId },
+    select: {
+      id: true,
+      customerId: true,
+      serviceAddressId: true,
+      assignedTechnicianId: true,
+    },
+  });
+
+  if (
+    !job ||
+    (auth.role === "TECHNICIAN" && job.assignedTechnicianId !== auth.userId)
+  ) {
+    throw new AppError("RESOURCE_NOT_FOUND", "Job not found", 404);
+  }
+
+  return job;
+}
+
+/** Units at the job's service address (bounded to one page of 100). */
+export async function listJobEquipment(auth: AuthContext, jobId: string) {
+  const job = await loadJobForEquipment(auth, jobId);
+
+  return listEquipment({
+    companyId: auth.companyId,
+    page: 1,
+    pageSize: 100,
+    serviceAddressId: job.serviceAddressId,
+  });
+}
+
+/**
+ * Creates a unit for the job's customer and service address, both read from
+ * the job row — never from the request. The 1.2 `createEquipment` path is
+ * reused so the customer/address rule stays in one place.
+ *
+ * The nameplate photo key must be a photo already confirmed on THIS job.
+ * That is stricter than the office endpoint (which accepts any non-URL key)
+ * on purpose: a field user must not be able to attach another job's, or
+ * another company's, storage object to a unit.
+ */
+export async function createJobEquipment(
+  auth: AuthContext,
+  jobId: string,
+  input: JobEquipmentInput,
+) {
+  const job = await loadJobForEquipment(auth, jobId);
+
+  if (input.nameplatePhotoKey) {
+    const photo = await prisma.jobPhoto.findFirst({
+      where: {
+        companyId: auth.companyId,
+        jobId: job.id,
+        objectKey: input.nameplatePhotoKey,
+      },
+      select: { id: true },
+    });
+    if (!photo) {
+      throw new AppError(
+        "EQUIPMENT_INVALID_PHOTO",
+        "Nameplate photo must be a photo uploaded to this job",
+        422,
+      );
+    }
+  }
+
+  return createEquipment(auth.companyId, {
+    ...input,
+    customerId: job.customerId,
+    serviceAddressId: job.serviceAddressId,
+  });
 }

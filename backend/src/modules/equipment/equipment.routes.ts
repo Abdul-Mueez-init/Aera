@@ -3,9 +3,11 @@ import { z } from "zod";
 import { requireAuth, requireRole } from "../../common/auth/auth.middleware.js";
 import {
   createEquipment,
+  createJobEquipment,
   deleteEquipment,
   getEquipment,
   listEquipment,
+  listJobEquipment,
   updateEquipment,
 } from "./equipment.service.js";
 
@@ -35,12 +37,29 @@ const equipmentSchema = z.object({
   notes: z.string().trim().max(2000).optional(),
 });
 
+// PATCH: every field is optional, and the four optional columns also accept
+// an explicit `null` to clear them. Omitting a key leaves the column alone.
 const updateEquipmentSchema = equipmentSchema
   .partial()
+  .extend({
+    serialNumber: equipmentSchema.shape.serialNumber.nullable(),
+    installDate: equipmentSchema.shape.installDate.nullable(),
+    nameplatePhotoKey: equipmentSchema.shape.nameplatePhotoKey.nullable(),
+    notes: equipmentSchema.shape.notes.nullable(),
+  })
   .refine(
     (value) => Object.keys(value).length > 0,
     "At least one equipment field is required",
   );
+
+// Job-scoped create: customer and address come from the job, so they are not
+// part of the body. `.strict()` rejects them (and any other unknown key)
+// loudly instead of silently ignoring a tampered request.
+const jobEquipmentSchema = equipmentSchema
+  .omit({ customerId: true, serviceAddressId: true })
+  .strict();
+
+const jobParamsSchema = z.object({ jobId: z.string().uuid() });
 
 const listSchema = z.object({
   page: z.coerce.number().int().positive().default(1),
@@ -157,4 +176,53 @@ router.delete(
   },
 );
 
-export { router as equipmentRouter };
+// Job-scoped routes, mounted under /api/v1/jobs in app.ts. Every role may
+// reach them; `listJobEquipment` / `createJobEquipment` decide per job
+// (technicians only on their own assigned jobs, otherwise 404). The office
+// /equipment write roles above are deliberately unchanged.
+const jobEquipmentRouter = Router();
+
+jobEquipmentRouter.get(
+  "/:jobId/equipment",
+  requireAuth,
+  requireRole(...readEquipment),
+  async (request, response) => {
+    const params = jobParamsSchema.safeParse(request.params);
+    if (!params.success) {
+      sendValidationError(response, params.error);
+      return;
+    }
+
+    response.status(200).json({
+      data: await listJobEquipment(request.auth!, params.data.jobId),
+    });
+  },
+);
+
+jobEquipmentRouter.post(
+  "/:jobId/equipment",
+  requireAuth,
+  requireRole(...readEquipment),
+  async (request, response) => {
+    const params = jobParamsSchema.safeParse(request.params);
+    if (!params.success) {
+      sendValidationError(response, params.error);
+      return;
+    }
+    const parsed = jobEquipmentSchema.safeParse(request.body);
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+
+    response.status(201).json({
+      data: await createJobEquipment(
+        request.auth!,
+        params.data.jobId,
+        parsed.data,
+      ),
+    });
+  },
+);
+
+export { router as equipmentRouter, jobEquipmentRouter };
