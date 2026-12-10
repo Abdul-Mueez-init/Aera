@@ -7,6 +7,7 @@ import { env } from "./config/env.js";
 import { logger } from "./common/logger.js";
 import { tagRequestId } from "./common/observability.js";
 import { prisma } from "./db/prisma.js";
+import { agreementRouter } from "./modules/agreements/agreement.routes.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
 import { companyRouter } from "./modules/companies/company.routes.js";
 import { customerRouter } from "./modules/customers/customer.routes.js";
@@ -144,6 +145,7 @@ export function buildApp() {
   app.get("/api/v1/health", healthResponse);
   app.get("/api/v1/readiness", readinessResponse);
 
+  app.use("/api/v1/agreements", agreementRouter);
   app.use("/api/v1/auth", authRouter);
   app.use("/api/v1/companies", companyRouter);
   app.use("/api/v1/customers", customerRouter);
