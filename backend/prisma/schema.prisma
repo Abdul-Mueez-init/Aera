@@ -299,6 +299,19 @@ enum AiMessageRole {
   TOOL
 }
 
+enum ServiceAgreementStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+}
+
+enum ServiceAgreementBillingCycle {
+  MONTHLY
+  QUARTERLY
+  ANNUAL
+  ONE_TIME
+}
+
 model User {
   id                         String                     @id @default(uuid()) @db.Uuid
   email                      String?                    @unique
@@ -379,6 +392,8 @@ model Company {
   customers                     Customer[]
   serviceAddresses              ServiceAddress[]
   equipment                     Equipment[]
+  serviceAgreements             ServiceAgreement[]
+  serviceAgreementVisits        ServiceAgreementVisit[]
   jobs                          Job[]
   serviceRequests               ServiceRequest[]
   serviceRequestEvents          ServiceRequestEvent[]
@@ -657,6 +672,7 @@ model Customer {
   serviceRequestMessages    ServiceRequestMessage[]
   invoiceDisputes           InvoiceDispute[]
   equipment                 Equipment[]
+  serviceAgreements         ServiceAgreement[]
 
   @@unique([id, companyId])
   @@index([companyId, status])
@@ -691,24 +707,25 @@ model ServiceAddress {
 }
 
 model Equipment {
-  id                String         @id @default(uuid()) @db.Uuid
-  companyId         String         @db.Uuid
-  customerId        String         @db.Uuid
-  serviceAddressId  String         @db.Uuid
+  id                String             @id @default(uuid()) @db.Uuid
+  companyId         String             @db.Uuid
+  customerId        String             @db.Uuid
+  serviceAddressId  String             @db.Uuid
   type              String
   make              String
   model             String
   serialNumber      String?
-  installDate       DateTime?      @db.Date
+  installDate       DateTime?          @db.Date
   /// Private storage object key, never a URL.
   nameplatePhotoKey String?
   notes             String?
-  createdAt         DateTime       @default(now())
-  updatedAt         DateTime       @updatedAt
+  createdAt         DateTime           @default(now())
+  updatedAt         DateTime           @updatedAt
   deletedAt         DateTime?
-  company           Company        @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  customer          Customer       @relation(fields: [customerId, companyId], references: [id, companyId], onDelete: Restrict)
-  serviceAddress    ServiceAddress @relation(fields: [serviceAddressId, companyId], references: [id, companyId], onDelete: Restrict)
+  company           Company            @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer          Customer           @relation(fields: [customerId, companyId], references: [id, companyId], onDelete: Restrict)
+  serviceAddress    ServiceAddress     @relation(fields: [serviceAddressId, companyId], references: [id, companyId], onDelete: Restrict)
+  serviceAgreements ServiceAgreement[]
 
   @@unique([id, companyId])
   @@index([companyId, customerId])
@@ -717,44 +734,100 @@ model Equipment {
   @@map("equipment")
 }
 
+/// A maintenance/service plan sold to a customer, optionally for one unit.
+/// Visits used/owed are NOT stored: they are derived from ServiceAgreementVisit
+/// rows (visitsIncluded minus the visit count), so they cannot drift.
+model ServiceAgreement {
+  id             String                       @id @default(uuid()) @db.Uuid
+  companyId      String                       @db.Uuid
+  customerId     String                       @db.Uuid
+  /// Null means the agreement covers the whole customer, not a single unit.
+  equipmentId    String?                      @db.Uuid
+  planName       String
+  status         ServiceAgreementStatus       @default(ACTIVE)
+  startDate      DateTime                     @db.Date
+  /// End of the term; this is the renewal date.
+  endDate        DateTime                     @db.Date
+  /// Total visits in the term.
+  visitsIncluded Int
+  /// Price per billing cycle, in minor units of `currency`.
+  priceMinor     BigInt
+  currency       String                       @db.Char(3)
+  billingCycle   ServiceAgreementBillingCycle
+  autoRenew      Boolean                      @default(false)
+  notes          String?
+  createdAt      DateTime                     @default(now())
+  updatedAt      DateTime                     @updatedAt
+  deletedAt      DateTime?
+  company        Company                      @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer       Customer                     @relation(fields: [customerId, companyId], references: [id, companyId], onDelete: Restrict)
+  equipment      Equipment?                   @relation(fields: [equipmentId, companyId], references: [id, companyId], onDelete: Restrict)
+  visits         ServiceAgreementVisit[]
+
+  @@unique([id, companyId])
+  @@index([companyId, customerId])
+  @@index([companyId, equipmentId])
+  @@index([companyId, status, endDate])
+  @@map("service_agreements")
+}
+
+/// One row per visit consumed from an agreement: the audit trail and the
+/// double-count guard (a job consumes at most one visit, ever).
+model ServiceAgreementVisit {
+  id          String           @id @default(uuid()) @db.Uuid
+  companyId   String           @db.Uuid
+  agreementId String           @db.Uuid
+  jobId       String           @db.Uuid
+  consumedAt  DateTime         @default(now())
+  createdAt   DateTime         @default(now())
+  company     Company          @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  agreement   ServiceAgreement @relation(fields: [agreementId, companyId], references: [id, companyId], onDelete: Restrict)
+  job         Job              @relation(fields: [jobId, companyId], references: [id, companyId], onDelete: Restrict)
+
+  @@unique([jobId])
+  @@unique([id, companyId])
+  @@index([companyId, agreementId])
+  @@map("service_agreement_visits")
+}
+
 model Job {
-  id                      String                @id @default(uuid()) @db.Uuid
-  companyId               String                @db.Uuid
-  customerId              String                @db.Uuid
-  serviceAddressId        String                @db.Uuid
-  serviceRequestId        String?               @db.Uuid
-  type                    JobType               @default(OTHER)
-  reviewState             JobReviewState        @default(NOT_REQUIRED)
-  reviewedBy              String?               @db.Uuid
+  id                      String                  @id @default(uuid()) @db.Uuid
+  companyId               String                  @db.Uuid
+  customerId              String                  @db.Uuid
+  serviceAddressId        String                  @db.Uuid
+  serviceRequestId        String?                 @db.Uuid
+  type                    JobType                 @default(OTHER)
+  reviewState             JobReviewState          @default(NOT_REQUIRED)
+  reviewedBy              String?                 @db.Uuid
   reviewedAt              DateTime?
   reviewNote              String?
-  sourceQuoteId           String?               @unique @db.Uuid
-  assignedTechnicianId    String?               @db.Uuid
+  sourceQuoteId           String?                 @unique @db.Uuid
+  assignedTechnicianId    String?                 @db.Uuid
   jobNumber               Int
   serviceType             String
   problemDescription      String
-  priority                JobPriority           @default(NORMAL)
-  status                  JobStatus             @default(NEW)
+  priority                JobPriority             @default(NORMAL)
+  status                  JobStatus               @default(NEW)
   scheduledStart          DateTime?
   scheduledEnd            DateTime?
   startedAt               DateTime?
   completedAt             DateTime?
   completionSummary       String?
-  handshakeVersion        Int                   @default(0)
-  handshakeFailedAttempts Int                   @default(0)
+  handshakeVersion        Int                     @default(0)
+  handshakeFailedAttempts Int                     @default(0)
   handshakeLockedUntil    DateTime?
   handshakeVerifiedAt     DateTime?
-  createdAt               DateTime              @default(now())
-  updatedAt               DateTime              @updatedAt
-  company                 Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
-  customer                Customer              @relation(fields: [customerId], references: [id], onDelete: Restrict)
-  serviceAddress          ServiceAddress        @relation(fields: [serviceAddressId], references: [id], onDelete: Restrict)
-  assignedTechnician      User?                 @relation("AssignedJobs", fields: [assignedTechnicianId], references: [id], onDelete: SetNull)
+  createdAt               DateTime                @default(now())
+  updatedAt               DateTime                @updatedAt
+  company                 Company                 @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  customer                Customer                @relation(fields: [customerId], references: [id], onDelete: Restrict)
+  serviceAddress          ServiceAddress          @relation(fields: [serviceAddressId], references: [id], onDelete: Restrict)
+  assignedTechnician      User?                   @relation("AssignedJobs", fields: [assignedTechnicianId], references: [id], onDelete: SetNull)
   statusHistory           JobStatusHistory[]
   notes                   JobNote[]
   photos                  JobPhoto[]
   parts                   JobPart[]
-  quotes                  Quote[]               @relation("JobQuotes")
+  quotes                  Quote[]                 @relation("JobQuotes")
   invoices                Invoice[]
   reviews                 CustomerReview[]
   presignedUploads        PresignedUpload[]
@@ -762,14 +835,15 @@ model Job {
   portalSessions          PortalSession[]
   trackingState           JobTrackingState?
   portalAuditEvents       PortalAuditEvent[]
-  serviceRequest          ServiceRequest?       @relation(fields: [serviceRequestId, companyId], references: [id, companyId], onDelete: Restrict)
-  sourceQuote             Quote?                @relation("QuoteSourceJob", fields: [sourceQuoteId, companyId], references: [id, companyId], onDelete: Restrict)
-  basisQuotes             Quote[]               @relation("QuoteBasisJob")
+  serviceRequest          ServiceRequest?         @relation(fields: [serviceRequestId, companyId], references: [id, companyId], onDelete: Restrict)
+  sourceQuote             Quote?                  @relation("QuoteSourceJob", fields: [sourceQuoteId, companyId], references: [id, companyId], onDelete: Restrict)
+  basisQuotes             Quote[]                 @relation("QuoteBasisJob")
   appointmentProposals    AppointmentProposal[]
   appointmentHolds        AppointmentHold[]
   findings                JobFinding[]
   changeRequests          JobChangeRequest[]
-  reviewer                User?                 @relation("JobReviewers", fields: [reviewedBy], references: [id], onDelete: SetNull)
+  reviewer                User?                   @relation("JobReviewers", fields: [reviewedBy], references: [id], onDelete: SetNull)
+  agreementVisits         ServiceAgreementVisit[]
 
   @@unique([companyId, jobNumber])
   @@unique([id, companyId])
