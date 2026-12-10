@@ -1,4 +1,5 @@
 import { AppError } from "../../common/errors.js";
+import { consumeVisitForCompletedJob } from "../agreements/visit-consumption.service.js";
 import type { AuthContext } from "../../common/auth/auth.types.js";
 import { prisma } from "../../db/prisma.js";
 import { notificationPublisher } from "../notifications/notification.port.js";
@@ -1420,6 +1421,8 @@ export async function completeJob(
 
   // Idempotent completion: if already completed, optionally ensure autoInvoice and return job
   if (existingJob.status === "COMPLETED") {
+    // Recovers a visit that a previous attempt failed to record.
+    await consumeVisitForCompletedJob(context.companyId, jobId);
     if (options?.autoInvoice) {
       await generateInvoiceFromJob(context, jobId, {
         allowZeroAmount: options.allowZeroAmountInvoice,
@@ -1536,6 +1539,8 @@ export async function completeJob(
     // This is a no-op if conditions aren't met
     await closePortalIfDone(jobId, transaction);
   });
+  // After commit, so a failure here can never roll back the completion.
+  await consumeVisitForCompletedJob(context.companyId, jobId);
   await clearJobTracking(jobId, context.companyId);
   return getJob(context, jobId);
 }
