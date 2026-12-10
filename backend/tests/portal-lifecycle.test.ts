@@ -72,6 +72,9 @@ beforeEach(async () => {
     prisma.customerReview.deleteMany(),
     prisma.quoteApprovalEvent.deleteMany(),
     prisma.quoteItem.deleteMany(),
+    // Jobs and quotes reference each other (both RESTRICT): unlink the jobs,
+    // delete quotes (which drops basisJobId with them), jobs are deleted below.
+    prisma.job.updateMany({ data: { sourceQuoteId: null } }),
     prisma.quote.deleteMany(),
     prisma.invoiceItem.deleteMany(),
     prisma.invoiceCreditApplication.deleteMany(),
