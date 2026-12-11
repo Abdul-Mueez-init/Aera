@@ -1,0 +1,76 @@
+import { AppError } from "../../common/errors.js";
+
+/**
+ * Typed refusals thrown by `runAccountingSync` BEFORE a run row exists. They
+ * extend AppError so a future route (not part of 1.9) renders them with the
+ * right status without extra mapping. Per-record and engine-level failures are
+ * NOT thrown — they are recorded on the run (see accounting-sync.engine.ts).
+ */
+
+export class AccountingConnectionNotFoundError extends AppError {
+  constructor(connectionId: string) {
+    super(
+      "ACCOUNTING_CONNECTION_NOT_FOUND",
+      `Accounting connection ${connectionId} was not found`,
+      404,
+    );
+    this.name = "AccountingConnectionNotFoundError";
+  }
+}
+
+/** The connection exists but is DISCONNECTED or in ERROR, so nothing may be sent. */
+export class AccountingConnectionNotConnectedError extends AppError {
+  constructor(
+    connectionId: string,
+    public readonly connectionStatus: string,
+  ) {
+    super(
+      "ACCOUNTING_CONNECTION_NOT_CONNECTED",
+      `Accounting connection ${connectionId} is ${connectionStatus}; only a CONNECTED connection can sync`,
+      409,
+    );
+    this.name = "AccountingConnectionNotConnectedError";
+  }
+}
+
+/** Another run for the same connection is still RUNNING. */
+export class AccountingSyncRunInProgressError extends AppError {
+  constructor(
+    connectionId: string,
+    public readonly runningRunId: string,
+  ) {
+    super(
+      "ACCOUNTING_SYNC_RUN_IN_PROGRESS",
+      `Accounting connection ${connectionId} already has a sync run in progress (${runningRunId})`,
+      409,
+    );
+    this.name = "AccountingSyncRunInProgressError";
+  }
+}
+
+/** No client implementation has been registered for the connection's provider. */
+export class AccountingProviderNotRegisteredError extends AppError {
+  constructor(provider: string) {
+    super(
+      "ACCOUNTING_PROVIDER_NOT_REGISTERED",
+      `No accounting provider client is registered for ${provider}`,
+      501,
+    );
+    this.name = "AccountingProviderNotRegisteredError";
+  }
+}
+
+/**
+ * One record could not be synced. Thrown inside the engine's per-record
+ * try/catch only; carries the external ID when it is known so the error row
+ * can point at the external record involved.
+ */
+export class AccountingRecordSyncError extends Error {
+  constructor(
+    message: string,
+    public readonly externalId?: string,
+  ) {
+    super(message);
+    this.name = "AccountingRecordSyncError";
+  }
+}
