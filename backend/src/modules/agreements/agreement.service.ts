@@ -4,6 +4,10 @@ import type {
   ServiceAgreementBillingCycle,
   ServiceAgreementStatus,
 } from "../../generated/prisma/index.js";
+import {
+  getCompanyTimezone,
+  todayInTimezone,
+} from "../ai/tools/timezone.util.js";
 
 export interface AgreementFilters {
   companyId: string;
@@ -13,6 +17,14 @@ export interface AgreementFilters {
   equipmentId?: string;
   status?: ServiceAgreementStatus;
   search?: string;
+}
+
+export interface RenewalsDueFilters {
+  companyId: string;
+  page: number;
+  pageSize: number;
+  /** Whole days ahead of today (company-local) to look. 0 means today only. */
+  withinDays: number;
 }
 
 export interface AgreementInput {
@@ -198,6 +210,59 @@ export async function listAgreements(filters: AgreementFilters) {
 
   return {
     items: rows.map(present),
+    meta: {
+      page: filters.page,
+      pageSize: filters.pageSize,
+      total,
+      pageCount: Math.ceil(total / filters.pageSize),
+    },
+  };
+}
+
+const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+/**
+ * Surfacing only: active agreements whose term ends on or before
+ * `today + withinDays`, most overdue first. Nothing is flipped to EXPIRED and
+ * nothing is sent; an overdue ACTIVE agreement stays ACTIVE until staff act.
+ *
+ * Terms are calendar dates (`@db.Date`, read back as UTC midnight), so "today"
+ * is the company's local date expressed the same way. Both sides of every
+ * comparison are then UTC-midnight instants and the day arithmetic is exact.
+ */
+export async function listRenewalsDue(filters: RenewalsDueFilters) {
+  const timezone = await getCompanyTimezone(filters.companyId);
+  const today = new Date(todayInTimezone(timezone));
+  const lastDay = new Date(today.getTime() + filters.withinDays * MS_PER_DAY);
+
+  const where = {
+    companyId: filters.companyId,
+    deletedAt: null,
+    status: "ACTIVE" as const,
+    endDate: { lte: lastDay },
+    // Archiving a customer sets status ARCHIVED (and deletedAt) together.
+    // The composite FK keeps the customer in this company.
+    customer: { status: "ACTIVE" as const },
+  };
+  const skip = (filters.page - 1) * filters.pageSize;
+  const [rows, total] = await prisma.$transaction([
+    prisma.serviceAgreement.findMany({
+      where,
+      select: agreementSelect(),
+      // Most overdue first. createdAt then id keep pages stable on ties.
+      orderBy: [{ endDate: "asc" }, { createdAt: "asc" }, { id: "asc" }],
+      skip,
+      take: filters.pageSize,
+    }),
+    prisma.serviceAgreement.count({ where }),
+  ]);
+
+  return {
+    items: rows.map((row) => ({
+      ...present(row),
+      // Negative when the term has already ended.
+      daysUntilRenewal: (row.endDate.getTime() - today.getTime()) / MS_PER_DAY,
+    })),
     meta: {
       page: filters.page,
       pageSize: filters.pageSize,

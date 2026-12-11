@@ -7,6 +7,7 @@ import {
   deleteAgreement,
   getAgreement,
   listAgreements,
+  listRenewalsDue,
   updateAgreement,
 } from "./agreement.service.js";
 
@@ -62,6 +63,23 @@ const listSchema = z.object({
   search: z.string().trim().max(100).optional(),
 });
 
+const DEFAULT_RENEWAL_WINDOW_DAYS = 30;
+const MAX_RENEWAL_WINDOW_DAYS = 365;
+const WITHIN_DAYS_MESSAGE = `withinDays must be a whole number from 0 to ${MAX_RENEWAL_WINDOW_DAYS}`;
+
+const renewalsDueSchema = listSchema
+  .pick({ page: true, pageSize: true })
+  .extend({
+    // Digits only, on purpose: z.coerce.number() would accept "" as 0 and
+    // "1e2" as 100, so a malformed value would silently change the window.
+    withinDays: z
+      .string()
+      .regex(/^\d{1,3}$/, WITHIN_DAYS_MESSAGE)
+      .transform(Number)
+      .refine((days) => days <= MAX_RENEWAL_WINDOW_DAYS, WITHIN_DAYS_MESSAGE)
+      .optional(),
+  });
+
 const idParamsSchema = z.object({ id: z.string().uuid() });
 
 // Customer records and plan pricing are office-only (/customers and /invoices
@@ -109,6 +127,31 @@ router.get(
         ...list,
         items: list.items.map((item) => forRole(request.auth!.role, item)),
       },
+    });
+  },
+);
+
+// Registered before "/:id" so "renewals-due" is never parsed as an ID.
+// Office-only: it returns customer names and pricing, which technicians never
+// see, so the role gate is manageAgreements and no forRole() strip is needed.
+router.get(
+  "/renewals-due",
+  requireAuth,
+  requireRole(...manageAgreements),
+  async (request, response) => {
+    const parsed = renewalsDueSchema.safeParse(request.query);
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+
+    const { withinDays, ...paging } = parsed.data;
+    response.status(200).json({
+      data: await listRenewalsDue({
+        companyId: request.auth!.companyId,
+        withinDays: withinDays ?? DEFAULT_RENEWAL_WINDOW_DAYS,
+        ...paging,
+      }),
     });
   },
 );
