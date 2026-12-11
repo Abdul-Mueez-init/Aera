@@ -312,6 +312,36 @@ enum ServiceAgreementBillingCycle {
   ONE_TIME
 }
 
+enum AccountingProvider {
+  QUICKBOOKS_ONLINE
+  XERO
+}
+
+enum AccountingConnectionStatus {
+  CONNECTED
+  DISCONNECTED
+  ERROR
+}
+
+enum AccountingEntityType {
+  CUSTOMER
+  INVOICE
+  PAYMENT
+}
+
+enum AccountingSyncTrigger {
+  MANUAL
+  SCHEDULED
+  WEBHOOK
+}
+
+enum AccountingSyncStatus {
+  RUNNING
+  SUCCEEDED
+  PARTIAL
+  FAILED
+}
+
 model User {
   id                         String                     @id @default(uuid()) @db.Uuid
   email                      String?                    @unique
@@ -342,6 +372,7 @@ model User {
   createdRefunds             Refund[]                   @relation("RefundCreators")
   createdPortalTokens        CustomerPortalToken[]      @relation("PortalTokenCreators")
   issuedPortalGrants         PortalAccessGrant[]        @relation("PortalGrantIssuers")
+  accountingConnections      AccountingConnection[]     @relation("AccountingConnectionConnectors")
   notifications              Notification[]             @relation("NotificationRecipients")
   deviceTokens               DeviceToken[]              @relation("DeviceTokenOwners")
   notificationOutbox         NotificationOutbox[]       @relation("NotificationOutboxRecipients")
@@ -364,28 +395,28 @@ model User {
 }
 
 model Company {
-  id                            String                     @id @default(uuid()) @db.Uuid
+  id                            String                      @id @default(uuid()) @db.Uuid
   name                          String
-  slug                          String                     @unique
-  timezone                      String                     @default("UTC")
-  travelBufferMinutes           Int                        @default(0)
-  bookingMode                   BookingMode                @default(DISPATCHER_CONFIRMS)
-  requireCompletionReview       Boolean                    @default(false)
-  emergencyAuthorizationAllowed Boolean                    @default(false)
-  defaultDepositType            DepositType                @default(NONE)
+  slug                          String                      @unique
+  timezone                      String                      @default("UTC")
+  travelBufferMinutes           Int                         @default(0)
+  bookingMode                   BookingMode                 @default(DISPATCHER_CONFIRMS)
+  requireCompletionReview       Boolean                     @default(false)
+  emergencyAuthorizationAllowed Boolean                     @default(false)
+  defaultDepositType            DepositType                 @default(NONE)
   /// FIXED: minor units of defaultCurrency. PERCENT: basis points.
-  defaultDepositValue           BigInt                     @default(0)
-  defaultCurrency               String                     @default("USD") @db.Char(3)
+  defaultDepositValue           BigInt                      @default(0)
+  defaultCurrency               String                      @default("USD") @db.Char(3)
   phone                         String?
   taxId                         String?
   logoObjectKey                 String?
   headquartersAddress           String?
-  headquartersLatitude          Decimal?                   @db.Decimal(10, 7)
-  headquartersLongitude         Decimal?                   @db.Decimal(10, 7)
+  headquartersLatitude          Decimal?                    @db.Decimal(10, 7)
+  headquartersLongitude         Decimal?                    @db.Decimal(10, 7)
   serviceRadiusKm               Int?
   // DEPRECATED: No longer used. Onboarding is now all-or-nothing with atomic commit.
   // Kept for backward compatibility with existing data. Will be dropped in a future migration.
-  onboardingStep                Int                        @default(1)
+  onboardingStep                Int                         @default(1)
   onboardingCompletedAt         DateTime?
   memberships                   CompanyMember[]
   refreshSessions               RefreshSession[]
@@ -394,6 +425,10 @@ model Company {
   equipment                     Equipment[]
   serviceAgreements             ServiceAgreement[]
   serviceAgreementVisits        ServiceAgreementVisit[]
+  accountingConnections         AccountingConnection[]
+  accountingExternalMappings    AccountingExternalMapping[]
+  accountingSyncRuns            AccountingSyncRun[]
+  accountingSyncErrors          AccountingSyncError[]
   jobs                          Job[]
   serviceRequests               ServiceRequest[]
   serviceRequestEvents          ServiceRequestEvent[]
@@ -441,8 +476,8 @@ model Company {
   technicianSkills              TechnicianSkill[]
   findings                      JobFinding[]
   changeRequests                JobChangeRequest[]
-  createdAt                     DateTime                   @default(now())
-  updatedAt                     DateTime                   @updatedAt
+  createdAt                     DateTime                    @default(now())
+  updatedAt                     DateTime                    @updatedAt
 
   @@map("companies")
 }
@@ -1773,4 +1808,110 @@ model PortalAuditEvent {
   @@index([companyId, customerId, createdAt(sort: Desc)])
   @@index([companyId, resourceType, resourceId])
   @@map("portal_audit_events")
+}
+
+/// A company's link to one external accounting system (at most one per
+/// provider). Disconnecting keeps the row — status DISCONNECTED, tokens wiped —
+/// so external-ID mappings survive a reconnect; rows are never soft-deleted.
+model AccountingConnection {
+  id                    String                      @id @default(uuid()) @db.Uuid
+  companyId             String                      @db.Uuid
+  provider              AccountingProvider
+  status                AccountingConnectionStatus  @default(DISCONNECTED)
+  /// QuickBooks Online realm ID / Xero tenant ID.
+  externalCompanyId     String?
+  /// Both token columns hold `v1:<iv>:<authTag>:<ciphertext>` envelopes from
+  /// common/crypto/token-cipher.ts — never plaintext.
+  accessTokenEncrypted  String?
+  refreshTokenEncrypted String?
+  accessTokenExpiresAt  DateTime?
+  refreshTokenExpiresAt DateTime?
+  scopes                String?
+  /// The staff user who connected it. Not tenant-scoped (User is global), so a
+  /// plain FK like PortalAccessGrant.issuedBy; the service layer must set it
+  /// from the authenticated membership.
+  connectedById         String?                     @db.Uuid
+  lastSyncAt            DateTime?
+  lastError             String?
+  createdAt             DateTime                    @default(now())
+  updatedAt             DateTime                    @updatedAt
+  company               Company                     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  connectedBy           User?                       @relation("AccountingConnectionConnectors", fields: [connectedById], references: [id], onDelete: SetNull)
+  externalMappings      AccountingExternalMapping[]
+  syncRuns              AccountingSyncRun[]
+
+  @@unique([companyId, provider])
+  @@unique([id, companyId])
+  @@index([companyId, status])
+  @@map("accounting_connections")
+}
+
+/// Links one Aera record to its counterpart in the external system, so a
+/// re-run updates instead of duplicating. `localId` is polymorphic (selected by
+/// `entityType`) and therefore deliberately has no foreign key.
+model AccountingExternalMapping {
+  id              String               @id @default(uuid()) @db.Uuid
+  companyId       String               @db.Uuid
+  connectionId    String               @db.Uuid
+  entityType      AccountingEntityType
+  localId         String               @db.Uuid
+  externalId      String
+  /// QuickBooks SyncToken / Xero UpdatedDateUTC stamp.
+  externalVersion String?
+  lastSyncedAt    DateTime?
+  createdAt       DateTime             @default(now())
+  updatedAt       DateTime             @updatedAt
+  company         Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  connection      AccountingConnection @relation(fields: [connectionId, companyId], references: [id, companyId], onDelete: Cascade)
+
+  // Explicit names: the default names for these two exceed Postgres' 63-byte
+  // identifier limit, and Prisma would otherwise truncate them.
+  @@unique([connectionId, entityType, localId], map: "accounting_external_mappings_conn_type_local_key")
+  @@unique([connectionId, entityType, externalId], map: "accounting_external_mappings_conn_type_external_key")
+  @@unique([id, companyId])
+  @@index([companyId, entityType])
+  @@map("accounting_external_mappings")
+}
+
+/// One execution of a sync against one connection.
+model AccountingSyncRun {
+  id           String                @id @default(uuid()) @db.Uuid
+  companyId    String                @db.Uuid
+  connectionId String                @db.Uuid
+  trigger      AccountingSyncTrigger
+  status       AccountingSyncStatus
+  startedAt    DateTime              @default(now())
+  finishedAt   DateTime?
+  createdCount Int                   @default(0)
+  updatedCount Int                   @default(0)
+  skippedCount Int                   @default(0)
+  failedCount  Int                   @default(0)
+  errorSummary String?
+  createdAt    DateTime              @default(now())
+  updatedAt    DateTime              @updatedAt
+  company      Company               @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  connection   AccountingConnection  @relation(fields: [connectionId, companyId], references: [id, companyId], onDelete: Cascade)
+  errors       AccountingSyncError[]
+
+  @@unique([id, companyId])
+  @@index([companyId, connectionId, startedAt])
+  @@map("accounting_sync_runs")
+}
+
+/// One per-record failure inside a run. `localId` is polymorphic (no FK).
+model AccountingSyncError {
+  id         String               @id @default(uuid()) @db.Uuid
+  companyId  String               @db.Uuid
+  runId      String               @db.Uuid
+  entityType AccountingEntityType
+  localId    String?              @db.Uuid
+  externalId String?
+  message    String
+  createdAt  DateTime             @default(now())
+  company    Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  run        AccountingSyncRun    @relation(fields: [runId, companyId], references: [id, companyId], onDelete: Cascade)
+
+  @@unique([id, companyId])
+  @@index([companyId, runId])
+  @@map("accounting_sync_errors")
 }
