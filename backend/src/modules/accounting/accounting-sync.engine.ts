@@ -69,11 +69,22 @@ import {
  * aborted). The connection's lastSyncAt is set on SUCCEEDED/PARTIAL and its
  * lastError on PARTIAL/FAILED (cleared on SUCCEEDED).
  *
+ * STALE-RUN RECOVERY. A process that dies mid-run leaves its run RUNNING
+ * forever, which would block the connection permanently. When a new run
+ * starts, any RUNNING run for the connection whose `startedAt` is more than
+ * 30 minutes old is marked FAILED ("stale run recovered") and no longer
+ * blocks. A fresher RUNNING run still does. This is a time heuristic: a
+ * healthy run longer than 30 minutes would be wrongly recovered, and its
+ * worker's own finishRun would later overwrite the recovered row.
+ *
  * REFUSALS (thrown, no run row): connection not found, connection not
- * CONNECTED, or a run for the connection already RUNNING.
+ * CONNECTED, or a run for the connection already RUNNING (and not stale).
  */
 
 const DEFAULT_BATCH_SIZE = 200;
+/** A RUNNING run older than this is presumed dead (see STALE-RUN RECOVERY). */
+const STALE_RUN_AFTER_MS = 30 * 60 * 1000;
+const STALE_RUN_ERROR_SUMMARY = "stale run recovered";
 const MAX_ERROR_MESSAGE_LENGTH = 1000;
 
 /** Invoice statuses that represent a real, issued receivable. */
@@ -122,7 +133,21 @@ export async function runAccountingSync(
   deps: RunAccountingSyncDeps = {},
 ): Promise<AccountingSyncRunResult> {
   const registry = deps.registry ?? accountingProviderRegistry;
-  const { connection, run } = await startRun(connectionId, trigger);
+  const { connection, run, recoveredRunIds } = await startRun(
+    connectionId,
+    trigger,
+  );
+  if (recoveredRunIds.length > 0) {
+    logger.warn(
+      {
+        companyId: connection.companyId,
+        connectionId,
+        recoveredRunIds,
+        newRunId: run.id,
+      },
+      "Accounting sync: stale RUNNING run(s) marked FAILED",
+    );
+  }
   const counts: Counts = { created: 0, updated: 0, skipped: 0, failed: 0 };
   let engineFailure: string | null = null;
 
@@ -173,6 +198,11 @@ export async function runAccountingSync(
  * booking.service.ts), because there is no database constraint that limits a
  * connection to one RUNNING run. A second caller blocks on the lock until the
  * first commits its RUNNING row, then sees it and is refused.
+ *
+ * Stale RUNNING runs (see STALE-RUN RECOVERY in the header) are failed inside
+ * the same lock, before the RUNNING check, so recovery and the check cannot
+ * interleave with another caller's start. Recovery only happens for a
+ * CONNECTED connection: a refused start changes nothing.
  */
 async function startRun(connectionId: string, trigger: AccountingSyncTrigger) {
   return prisma.$transaction(async (tx) => {
@@ -189,6 +219,32 @@ async function startRun(connectionId: string, trigger: AccountingSyncTrigger) {
         connectionId,
         connection.status,
       );
+    }
+
+    const now = new Date();
+    const stale = await tx.accountingSyncRun.findMany({
+      where: {
+        connectionId,
+        companyId: connection.companyId,
+        status: "RUNNING",
+        startedAt: { lt: new Date(now.getTime() - STALE_RUN_AFTER_MS) },
+      },
+      select: { id: true },
+    });
+    const recoveredRunIds = stale.map((row) => row.id);
+    if (recoveredRunIds.length > 0) {
+      await tx.accountingSyncRun.updateMany({
+        where: {
+          id: { in: recoveredRunIds },
+          companyId: connection.companyId,
+          status: "RUNNING",
+        },
+        data: {
+          status: "FAILED",
+          finishedAt: now,
+          errorSummary: STALE_RUN_ERROR_SUMMARY,
+        },
+      });
     }
 
     const running = await tx.accountingSyncRun.findFirst({
@@ -209,10 +265,10 @@ async function startRun(connectionId: string, trigger: AccountingSyncTrigger) {
         connectionId,
         trigger,
         status: "RUNNING",
-        startedAt: new Date(),
+        startedAt: now,
       },
     });
-    return { connection, run };
+    return { connection, run, recoveredRunIds };
   });
 }
 

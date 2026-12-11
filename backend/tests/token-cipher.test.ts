@@ -16,6 +16,9 @@ import {
 
 const newKey = () => randomBytes(32).toString("base64");
 
+// Same shape production callers will use: `${companyId}:${provider}`.
+const CTX = "11111111-1111-4111-8111-111111111111:QUICKBOOKS_ONLINE";
+
 /** Decodes one envelope part, lets the caller change it, re-encodes it. */
 function mutatePart(
   envelope: string,
@@ -66,11 +69,11 @@ describe("token cipher", () => {
       ["a very long token", "x".repeat(8192)],
       ["a token containing the envelope separator", "a:b:c:d"],
     ])("decrypts what it encrypted: %s", (_label, token) => {
-      expect(decryptToken(encryptToken(token))).toBe(token);
+      expect(decryptToken(encryptToken(token, CTX), CTX)).toBe(token);
     });
 
     it("produces a v1:<iv>:<authTag>:<ciphertext> envelope with the right sizes", () => {
-      const parts = encryptToken("secret-token").split(":");
+      const parts = encryptToken("secret-token", CTX).split(":");
 
       expect(parts).toHaveLength(4);
       expect(parts[0]).toBe("v1");
@@ -80,17 +83,17 @@ describe("token cipher", () => {
     });
 
     it("uses a fresh IV every time, so equal tokens never encrypt equally", () => {
-      const first = encryptToken("same-token");
-      const second = encryptToken("same-token");
+      const first = encryptToken("same-token", CTX);
+      const second = encryptToken("same-token", CTX);
 
       expect(first).not.toBe(second);
       expect(first.split(":")[1]).not.toBe(second.split(":")[1]);
-      expect(decryptToken(first)).toBe("same-token");
-      expect(decryptToken(second)).toBe("same-token");
+      expect(decryptToken(first, CTX)).toBe("same-token");
+      expect(decryptToken(second, CTX)).toBe("same-token");
     });
 
     it("does not leave the plaintext readable in the stored value", () => {
-      const stored = encryptToken("super-secret-refresh-token");
+      const stored = encryptToken("super-secret-refresh-token", CTX);
 
       expect(stored).not.toContain("super-secret-refresh-token");
       expect(
@@ -99,67 +102,121 @@ describe("token cipher", () => {
     });
 
     it("rejects an empty token instead of storing one", () => {
-      expect(thrownBy(() => encryptToken("")).code).toBe("INVALID_INPUT");
+      expect(thrownBy(() => encryptToken("", CTX)).code).toBe("INVALID_INPUT");
     });
   });
 
   describe("tampering and wrong key", () => {
     it("fails when the ciphertext is modified", () => {
-      const stored = encryptToken("secret-token");
+      const stored = encryptToken("secret-token", CTX);
       const tampered = mutatePart(stored, 3, flipFirstBit);
 
-      expect(thrownBy(() => decryptToken(tampered)).code).toBe(
+      expect(thrownBy(() => decryptToken(tampered, CTX)).code).toBe(
         "DECRYPT_FAILED",
       );
     });
 
     it("fails when the auth tag is modified", () => {
-      const stored = encryptToken("secret-token");
+      const stored = encryptToken("secret-token", CTX);
       const tampered = mutatePart(stored, 2, flipFirstBit);
 
-      expect(thrownBy(() => decryptToken(tampered)).code).toBe(
+      expect(thrownBy(() => decryptToken(tampered, CTX)).code).toBe(
         "DECRYPT_FAILED",
       );
     });
 
     it("fails when the IV is modified", () => {
-      const stored = encryptToken("secret-token");
+      const stored = encryptToken("secret-token", CTX);
       const tampered = mutatePart(stored, 1, flipFirstBit);
 
-      expect(thrownBy(() => decryptToken(tampered)).code).toBe(
+      expect(thrownBy(() => decryptToken(tampered, CTX)).code).toBe(
         "DECRYPT_FAILED",
       );
     });
 
     it("fails when the ciphertext is truncated", () => {
-      const stored = encryptToken("a-reasonably-long-secret-token");
+      const stored = encryptToken("a-reasonably-long-secret-token", CTX);
       const truncated = mutatePart(stored, 3, (bytes) =>
         bytes.subarray(0, bytes.length - 1),
       );
 
-      expect(thrownBy(() => decryptToken(truncated)).code).toBe(
+      expect(thrownBy(() => decryptToken(truncated, CTX)).code).toBe(
         "DECRYPT_FAILED",
       );
     });
 
     it("fails under a different (but valid) key", () => {
-      const stored = encryptToken("secret-token");
+      const stored = encryptToken("secret-token", CTX);
       vi.stubEnv(TOKEN_CIPHER_KEY_ENV, newKey());
 
-      expect(thrownBy(() => decryptToken(stored)).code).toBe("DECRYPT_FAILED");
+      expect(thrownBy(() => decryptToken(stored, CTX)).code).toBe(
+        "DECRYPT_FAILED",
+      );
     });
 
     it("re-reads the key on every call instead of caching it", () => {
-      const stored = encryptToken("secret-token");
+      const stored = encryptToken("secret-token", CTX);
       vi.stubEnv(TOKEN_CIPHER_KEY_ENV, newKey());
       vi.stubEnv(TOKEN_CIPHER_KEY_ENV, key);
 
-      expect(decryptToken(stored)).toBe("secret-token");
+      expect(decryptToken(stored, CTX)).toBe("secret-token");
+    });
+  });
+
+  describe("context binding (AAD)", () => {
+    const COMPANY_A = "11111111-1111-4111-8111-111111111111";
+    const COMPANY_B = "22222222-2222-4222-8222-222222222222";
+
+    it("round-trips under the same context", () => {
+      const context = `${COMPANY_A}:QUICKBOOKS_ONLINE`;
+      const stored = encryptToken("secret-token", context);
+
+      expect(decryptToken(stored, context)).toBe("secret-token");
+    });
+
+    it.each([
+      ["another company", `${COMPANY_B}:QUICKBOOKS_ONLINE`],
+      ["another provider", `${COMPANY_A}:XERO`],
+      ["a different case", `${COMPANY_A}:quickbooks_online`],
+      ["a trailing character", `${COMPANY_A}:QUICKBOOKS_ONLINE `],
+    ])("fails under %s with DECRYPT_FAILED", (_label, wrongContext) => {
+      const stored = encryptToken(
+        "secret-token",
+        `${COMPANY_A}:QUICKBOOKS_ONLINE`,
+      );
+
+      expect(thrownBy(() => decryptToken(stored, wrongContext)).code).toBe(
+        "DECRYPT_FAILED",
+      );
+    });
+
+    it("does not store the context in the envelope", () => {
+      const stored = encryptToken("secret-token", CTX);
+
+      expect(stored).not.toContain(CTX);
+      expect(stored.split(":")).toHaveLength(4);
+    });
+
+    it.each([
+      ["encrypt", () => encryptToken("secret-token", "")],
+      ["decrypt", () => decryptToken(encryptToken("secret-token", CTX), "")],
+    ])("rejects an empty context on %s with INVALID_INPUT", (_label, call) => {
+      expect(thrownBy(call).code).toBe("INVALID_INPUT");
+    });
+
+    it("never puts the context in the wrong-context error", () => {
+      const stored = encryptToken("secret-token", CTX);
+      const wrong = `${COMPANY_B}:XERO`;
+
+      const error = thrownBy(() => decryptToken(stored, wrong));
+
+      expect(error.message).not.toContain(wrong);
+      expect(error.message).not.toContain(CTX);
     });
   });
 
   describe("malformed envelopes", () => {
-    const valid = () => encryptToken("secret-token");
+    const valid = () => encryptToken("secret-token", CTX);
 
     it.each([
       ["an unknown version", (s: string) => s.replace(/^v1:/, "v2:")],
@@ -185,7 +242,7 @@ describe("token cipher", () => {
         (s: string) => mutatePart(s, 2, (b) => b.subarray(0, 8)),
       ],
     ])("rejects %s with FORMAT_INVALID", (_label, break_) => {
-      expect(thrownBy(() => decryptToken(break_(valid()))).code).toBe(
+      expect(thrownBy(() => decryptToken(break_(valid()), CTX)).code).toBe(
         "FORMAT_INVALID",
       );
     });
@@ -204,8 +261,8 @@ describe("token cipher", () => {
       }
 
       for (const call of [
-        () => encryptToken("secret-token"),
-        () => decryptToken("v1:AAAA:AAAA:AAAA"),
+        () => encryptToken("secret-token", CTX),
+        () => decryptToken("v1:AAAA:AAAA:AAAA", CTX),
       ]) {
         const error = thrownBy(call);
         expect(error.code).toBe("KEY_MISSING");
@@ -228,7 +285,7 @@ describe("token cipher", () => {
     ])("rejects a key that is %s with KEY_INVALID", (_label, badKey) => {
       vi.stubEnv(TOKEN_CIPHER_KEY_ENV, badKey);
 
-      const error = thrownBy(() => encryptToken("secret-token"));
+      const error = thrownBy(() => encryptToken("secret-token", CTX));
       expect(error.code).toBe("KEY_INVALID");
       expect(error.message).toContain("32 bytes");
       // The message names the requirement, never the offending value.
@@ -238,7 +295,9 @@ describe("token cipher", () => {
     it("tolerates surrounding whitespace in the key", () => {
       vi.stubEnv(TOKEN_CIPHER_KEY_ENV, `  ${key}\n`);
 
-      expect(decryptToken(encryptToken("secret-token"))).toBe("secret-token");
+      expect(decryptToken(encryptToken("secret-token", CTX), CTX)).toBe(
+        "secret-token",
+      );
     });
 
     it("does not need the key just to be imported (the app must boot without it)", async () => {
@@ -255,15 +314,15 @@ describe("token cipher", () => {
   describe("secrecy", () => {
     it("never puts the token or the key in an error message", () => {
       const token = "very-secret-oauth-token-value";
-      const stored = encryptToken(token);
+      const stored = encryptToken(token, CTX);
       const failures: TokenCipherError[] = [];
 
       failures.push(
-        thrownBy(() => decryptToken(mutatePart(stored, 3, flipFirstBit))),
-        thrownBy(() => decryptToken(`${stored}:extra`)),
+        thrownBy(() => decryptToken(mutatePart(stored, 3, flipFirstBit), CTX)),
+        thrownBy(() => decryptToken(`${stored}:extra`, CTX)),
       );
       vi.stubEnv(TOKEN_CIPHER_KEY_ENV, newKey());
-      failures.push(thrownBy(() => decryptToken(stored)));
+      failures.push(thrownBy(() => decryptToken(stored, CTX)));
 
       for (const failure of failures) {
         expect(failure.message).not.toContain(token);

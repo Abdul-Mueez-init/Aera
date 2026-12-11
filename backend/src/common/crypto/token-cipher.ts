@@ -10,7 +10,15 @@
  *     key with GCM).
  *   - authTag: 16 bytes.
  * Base64's alphabet has no ":", so the format splits unambiguously. The "v1"
- * prefix is what lets a later key-rotation or AAD-binding format coexist.
+ * prefix is what lets a later key-rotation format coexist.
+ *
+ * Context binding: every call takes a required `context` string that is fed to
+ * AES-GCM as additional authenticated data (AAD). The context is NOT stored in
+ * the envelope; the caller must supply the same string to decrypt (callers
+ * pass `${companyId}:${provider}`). A ciphertext copied to another row, company
+ * or provider therefore fails authentication instead of decrypting. Changing
+ * the context for existing ciphertext makes it undecryptable, so a caller must
+ * derive it only from immutable identifiers.
  *
  * Key: env ACCOUNTING_TOKEN_ENCRYPTION_KEY — base64 of exactly 32 bytes. It is
  * read and validated lazily, on each call, and is deliberately NOT part of the
@@ -76,8 +84,22 @@ function loadKey(): Buffer {
   return key;
 }
 
-/** Encrypts a token into the `v1:<iv>:<authTag>:<ciphertext>` envelope. */
-export function encryptToken(plaintext: string): string {
+/** The AAD must be a non-empty string; an empty one would bind nothing. */
+function contextToAad(context: string): Buffer {
+  if (typeof context !== "string" || context.length === 0) {
+    throw new TokenCipherError(
+      "INVALID_INPUT",
+      "A non-empty context is required to bind the token",
+    );
+  }
+  return Buffer.from(context, "utf8");
+}
+
+/**
+ * Encrypts a token into the `v1:<iv>:<authTag>:<ciphertext>` envelope, bound to
+ * `context` (see the header). The same `context` is required to decrypt.
+ */
+export function encryptToken(plaintext: string, context: string): string {
   const key = loadKey();
   if (typeof plaintext !== "string" || plaintext.length === 0) {
     throw new TokenCipherError(
@@ -85,11 +107,13 @@ export function encryptToken(plaintext: string): string {
       "Cannot encrypt an empty token",
     );
   }
+  const aad = contextToAad(context);
 
   const iv = randomBytes(IV_BYTES);
   const cipher = createCipheriv(ALGORITHM, key, iv, {
     authTagLength: TAG_BYTES,
   });
+  cipher.setAAD(aad);
   const ciphertext = Buffer.concat([
     cipher.update(plaintext, "utf8"),
     cipher.final(),
@@ -107,12 +131,16 @@ export function encryptToken(plaintext: string): string {
 /**
  * Decrypts an envelope produced by {@link encryptToken}.
  *
- * Throws TokenCipherError: FORMAT_INVALID if the input is not a well-formed v1
- * envelope; DECRYPT_FAILED if authentication fails (wrong key, or the stored
- * value was modified).
+ * `context` must equal the string passed to encryption.
+ *
+ * Throws TokenCipherError: INVALID_INPUT if `context` is empty; FORMAT_INVALID
+ * if the input is not a well-formed v1 envelope; DECRYPT_FAILED if
+ * authentication fails (wrong key, wrong context, or the stored value was
+ * modified).
  */
-export function decryptToken(stored: string): string {
+export function decryptToken(stored: string, context: string): string {
   const key = loadKey();
+  const aad = contextToAad(context);
 
   const parts = typeof stored === "string" ? stored.split(":") : [];
   if (parts.length !== 4 || parts[0] !== VERSION) {
@@ -143,6 +171,7 @@ export function decryptToken(stored: string): string {
       authTagLength: TAG_BYTES,
     });
     decipher.setAuthTag(authTag);
+    decipher.setAAD(aad);
     return Buffer.concat([
       decipher.update(ciphertext),
       decipher.final(),
@@ -152,7 +181,7 @@ export function decryptToken(stored: string): string {
     // failure path and nothing from it should reach logs or clients.
     throw new TokenCipherError(
       "DECRYPT_FAILED",
-      "Stored token could not be decrypted: wrong key or the value was modified",
+      "Stored token could not be decrypted: wrong key, wrong context or the value was modified",
     );
   }
 }

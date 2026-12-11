@@ -890,6 +890,112 @@ describe("accounting sync engine", () => {
     });
   });
 
+  describe("stale run recovery", () => {
+    const MINUTE = 60_000;
+
+    function runningRun(tenant: Tenant, startedAgoMs: number) {
+      return prisma.accountingSyncRun.create({
+        data: {
+          companyId: tenant.companyId,
+          connectionId: tenant.connectionId,
+          trigger: "SCHEDULED",
+          status: "RUNNING",
+          startedAt: new Date(Date.now() - startedAgoMs),
+        },
+      });
+    }
+
+    it("marks a RUNNING run older than 30 minutes FAILED and lets the new run proceed", async () => {
+      const tenant = await makeTenant();
+      await makeCustomer(tenant.companyId);
+      const stale = await runningRun(tenant, 31 * MINUTE);
+      const before = Date.now();
+
+      const result = await sync(tenant);
+
+      expect(result.status).toBe("SUCCEEDED");
+      expect(result.runId).not.toBe(stale.id);
+      expect(tenant.client.callsOf("createCustomer")).toHaveLength(1);
+
+      const recovered = await prisma.accountingSyncRun.findUniqueOrThrow({
+        where: { id: stale.id },
+      });
+      expect(recovered.status).toBe("FAILED");
+      expect(recovered.errorSummary).toBe("stale run recovered");
+      expect(recovered.finishedAt).not.toBeNull();
+      expect(recovered.finishedAt!.getTime()).toBeGreaterThanOrEqual(before);
+      expect(
+        await prisma.accountingSyncRun.count({
+          where: { connectionId: tenant.connectionId },
+        }),
+      ).toBe(2);
+    });
+
+    it("still refuses when the RUNNING run is fresh (29 minutes old)", async () => {
+      const tenant = await makeTenant();
+      await makeCustomer(tenant.companyId);
+      const fresh = await runningRun(tenant, 29 * MINUTE);
+
+      await expect(sync(tenant)).rejects.toMatchObject({
+        code: "ACCOUNTING_SYNC_RUN_IN_PROGRESS",
+        runningRunId: fresh.id,
+      });
+
+      const untouched = await prisma.accountingSyncRun.findUniqueOrThrow({
+        where: { id: fresh.id },
+      });
+      expect(untouched.status).toBe("RUNNING");
+      expect(untouched.finishedAt).toBeNull();
+      expect(untouched.errorSummary).toBeNull();
+      expect(tenant.client.calls).toHaveLength(0);
+    });
+
+    it("still refuses on a fresh RUNNING run even when a stale one also exists", async () => {
+      const tenant = await makeTenant();
+      await runningRun(tenant, 45 * MINUTE);
+      const fresh = await runningRun(tenant, 1 * MINUTE);
+
+      await expect(sync(tenant)).rejects.toMatchObject({
+        code: "ACCOUNTING_SYNC_RUN_IN_PROGRESS",
+        runningRunId: fresh.id,
+      });
+
+      const untouched = await prisma.accountingSyncRun.findUniqueOrThrow({
+        where: { id: fresh.id },
+      });
+      expect(untouched.status).toBe("RUNNING");
+      expect(tenant.client.calls).toHaveLength(0);
+    });
+
+    it("does not touch a stale RUNNING run that belongs to another connection", async () => {
+      const tenant = await makeTenant();
+      const other = await makeTenant();
+      const otherStale = await runningRun(other, 60 * MINUTE);
+
+      await sync(tenant);
+
+      const untouched = await prisma.accountingSyncRun.findUniqueOrThrow({
+        where: { id: otherStale.id },
+      });
+      expect(untouched.status).toBe("RUNNING");
+      expect(untouched.finishedAt).toBeNull();
+    });
+
+    it("does not recover anything when the connection is refused as not CONNECTED", async () => {
+      const tenant = await makeTenant({ status: "DISCONNECTED" });
+      const stale = await runningRun(tenant, 60 * MINUTE);
+
+      await expect(sync(tenant)).rejects.toBeInstanceOf(
+        AccountingConnectionNotConnectedError,
+      );
+
+      const untouched = await prisma.accountingSyncRun.findUniqueOrThrow({
+        where: { id: stale.id },
+      });
+      expect(untouched.status).toBe("RUNNING");
+    });
+  });
+
   describe("scope", () => {
     it("does not sync archived or deleted customers, nor draft or void invoices", async () => {
       const tenant = await makeTenant();
