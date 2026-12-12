@@ -1,0 +1,207 @@
+/**
+ * Task 1.10a2 — accounting connection routes (QuickBooks Online).
+ *
+ * Access policy:
+ *   GET  /connections                 OWNER only (tenant from the access token)
+ *   POST /quickbooks/connect          OWNER only
+ *   POST /quickbooks/disconnect       OWNER only
+ *   GET  /quickbooks/callback         no Aera credentials — it is Intuit's
+ *                                     browser redirect. Authority comes from
+ *                                     the signed state AND a fresh check that
+ *                                     the state's user is still an active
+ *                                     OWNER of that company. Responds with
+ *                                     STATIC HTML only: no request value is
+ *                                     ever echoed back.
+ * Anyone else gets 401/403 from the shared auth middleware.
+ */
+import { Router, type Response } from "express";
+import rateLimit from "express-rate-limit";
+import { z } from "zod";
+import { requireAuth, requireRole } from "../../common/auth/auth.middleware.js";
+import { logger } from "../../common/logger.js";
+import {
+  buildQboAuthorizeUrl,
+  completeQboConnection,
+  disconnectQbo,
+  listAccountingConnections,
+  type QboCallbackFailure,
+} from "./qbo.service.js";
+
+const router = Router();
+
+// ---- rate limits ---------------------------------------------------------
+
+const WINDOW_MS = 15 * 60 * 1000;
+
+/** Authenticated owner routes: JSON envelope on 429. */
+const accountingRateLimiter = rateLimit({
+  windowMs: WINDOW_MS,
+  limit: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (_request, response) => {
+    response.status(429).json({
+      error: {
+        code: "RATE_LIMITED",
+        message: "Too many requests. Please try again later.",
+      },
+    });
+  },
+});
+
+/** Unauthenticated callback: static HTML on 429. */
+const callbackRateLimiter = rateLimit({
+  windowMs: WINDOW_MS,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (_request, response) => {
+    sendCallbackPage(response, "RATE_LIMITED");
+  },
+});
+
+// ---- static callback pages -------------------------------------------------
+
+type PageKey = "OK" | QboCallbackFailure | "BAD_REQUEST" | "RATE_LIMITED" | "INTERNAL";
+
+const PAGES: Record<PageKey, { status: number; title: string; message: string }> = {
+  OK: {
+    status: 200,
+    title: "QuickBooks is connected",
+    message: "You can close this page and go back to Aera.",
+  },
+  STATE_INVALID: {
+    status: 400,
+    title: "This link has expired",
+    message: "Go back to Aera and start connecting QuickBooks again.",
+  },
+  CODE_REJECTED: {
+    status: 400,
+    title: "This link has expired",
+    message: "Go back to Aera and start connecting QuickBooks again.",
+  },
+  BAD_REQUEST: {
+    status: 400,
+    title: "QuickBooks was not connected",
+    message: "The connection was not completed. Go back to Aera and try again.",
+  },
+  NOT_OWNER: {
+    status: 403,
+    title: "Only the owner can connect QuickBooks",
+    message: "Sign in to Aera as the owner of the company and try again.",
+  },
+  PROVIDER_UNAVAILABLE: {
+    status: 502,
+    title: "QuickBooks is not responding",
+    message: "Nothing was changed. Wait a minute, then try connecting again.",
+  },
+  NOT_CONFIGURED: {
+    status: 503,
+    title: "QuickBooks is not available yet",
+    message: "Connecting QuickBooks is not set up on this server. Contact support.",
+  },
+  RATE_LIMITED: {
+    status: 429,
+    title: "Too many attempts",
+    message: "Wait a few minutes, then try connecting again.",
+  },
+  INTERNAL: {
+    status: 500,
+    title: "Something went wrong",
+    message: "Nothing was changed. Go back to Aera and try again.",
+  },
+};
+
+function renderPage(page: { title: string; message: string }): string {
+  // Fixed strings only (no interpolation of request data), so nothing here
+  // needs escaping and nothing can be reflected.
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>${page.title}</title>
+<style>body{font-family:system-ui,sans-serif;background:#F6F5F1;color:#151917;margin:0;display:flex;min-height:100vh;align-items:center;justify-content:center}main{background:#fff;border:1px solid #DCE0DB;border-radius:18px;padding:32px;max-width:420px;margin:16px}h1{font-size:22px;margin:0 0 12px}p{font-size:16px;line-height:1.5;margin:0;color:#343B37}</style>
+</head>
+<body><main><h1>${page.title}</h1><p>${page.message}</p></main></body>
+</html>`;
+}
+
+function sendCallbackPage(response: Response, key: PageKey): void {
+  const page = PAGES[key];
+  response
+    .status(page.status)
+    .set({
+      "Cache-Control": "no-store",
+      "Referrer-Policy": "no-referrer",
+      "Content-Type": "text/html; charset=utf-8",
+    })
+    .send(renderPage(page));
+}
+
+// ---- routes ----------------------------------------------------------------
+
+router.get(
+  "/connections",
+  accountingRateLimiter,
+  requireAuth,
+  requireRole("OWNER"),
+  async (request, response) => {
+    const connections = await listAccountingConnections(
+      request.auth!.companyId,
+    );
+    response.status(200).json({ data: connections });
+  },
+);
+
+router.post(
+  "/quickbooks/connect",
+  accountingRateLimiter,
+  requireAuth,
+  requireRole("OWNER"),
+  (request, response) => {
+    const { companyId, userId } = request.auth!;
+    // Throws AccountingNotConfiguredError (503) when QBO_* is missing.
+    const authorizeUrl = buildQboAuthorizeUrl({ companyId, userId });
+    response.status(200).json({ data: { authorizeUrl } });
+  },
+);
+
+router.post(
+  "/quickbooks/disconnect",
+  accountingRateLimiter,
+  requireAuth,
+  requireRole("OWNER"),
+  async (request, response) => {
+    const connection = await disconnectQbo(request.auth!.companyId);
+    response.status(200).json({ data: connection });
+  },
+);
+
+const callbackQuerySchema = z.object({
+  code: z.string().min(1).max(2048),
+  realmId: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
+  state: z.string().min(1).max(1024),
+});
+
+router.get("/quickbooks/callback", callbackRateLimiter, async (request, response) => {
+  try {
+    const query = callbackQuerySchema.safeParse(request.query);
+    if (!query.success) {
+      sendCallbackPage(response, "BAD_REQUEST");
+      return;
+    }
+    const outcome = await completeQboConnection(query.data);
+    sendCallbackPage(response, outcome.ok ? "OK" : outcome.reason);
+  } catch (error) {
+    // Log the error kind only: never the query string, code, state or tokens.
+    logger.error(
+      { errorName: error instanceof Error ? error.name : "unknown" },
+      "QuickBooks callback failed unexpectedly",
+    );
+    sendCallbackPage(response, "INTERNAL");
+  }
+});
+
+export { router as accountingRouter };

@@ -7,6 +7,7 @@ import { env } from "./config/env.js";
 import { logger } from "./common/logger.js";
 import { tagRequestId } from "./common/observability.js";
 import { prisma } from "./db/prisma.js";
+import { accountingRouter } from "./modules/accounting/accounting.routes.js";
 import { agreementRouter } from "./modules/agreements/agreement.routes.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
 import { companyRouter } from "./modules/companies/company.routes.js";
@@ -28,6 +29,8 @@ import { notificationRouter } from "./modules/notifications/notification.routes.
 import { aiRouter } from "./modules/ai/ai.routes.js";
 import { requestRouter } from "./modules/requests/request.routes.js";
 import { trackingRouter } from "./modules/tracking/tracking.routes.js";
+
+const OAUTH_CALLBACK_PATH = "/api/v1/accounting/quickbooks/callback";
 
 export function buildApp() {
   const app = express();
@@ -93,7 +96,11 @@ export function buildApp() {
         {
           requestId,
           method: request.method,
-          path: request.originalUrl,
+          // The QuickBooks callback carries a one-time OAuth code and a signed
+          // state in its query string; those must never reach the logs.
+          path: request.originalUrl.startsWith(OAUTH_CALLBACK_PATH)
+            ? OAUTH_CALLBACK_PATH
+            : request.originalUrl,
           statusCode: response.statusCode,
           responseTimeMs: Date.now() - startedAt,
         },
@@ -145,6 +152,7 @@ export function buildApp() {
   app.get("/api/v1/health", healthResponse);
   app.get("/api/v1/readiness", readinessResponse);
 
+  app.use("/api/v1/accounting", accountingRouter);
   app.use("/api/v1/agreements", agreementRouter);
   app.use("/api/v1/auth", authRouter);
   app.use("/api/v1/companies", companyRouter);
