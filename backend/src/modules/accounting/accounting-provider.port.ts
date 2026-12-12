@@ -69,7 +69,14 @@ export type AccountingPaymentMethod =
 export interface AccountingPaymentDto {
   /** The external ID of the already-synced invoice this payment settles. */
   invoiceExternalId: string;
+  /**
+   * The external ID of the already-synced customer who paid (QuickBooks
+   * requires CustomerRef on a Payment; added in 1.10b).
+   */
+  customerExternalId: string;
   amountMinor: string;
+  /** ISO 4217 code; needed to place the decimal point (added in 1.10b). */
+  currency: string;
   date: string;
   method?: AccountingPaymentMethod;
 }

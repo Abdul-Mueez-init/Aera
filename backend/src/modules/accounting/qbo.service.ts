@@ -165,8 +165,7 @@ export type QboCallbackFailure =
   | "NOT_CONFIGURED";
 
 export type QboCallbackOutcome =
-  | { ok: true }
-  | { ok: false; reason: QboCallbackFailure };
+  { ok: true } | { ok: false; reason: QboCallbackFailure };
 
 /**
  * Handles the Intuit redirect. Expected failures are returned, not thrown, so
@@ -242,7 +241,8 @@ export async function completeQboConnection(
 
     // A different QuickBooks company: every stored Aera<->QBO link points at
     // records that do not exist there, so they go. Same realm: keep them.
-    const changed = existing !== null && existing.externalCompanyId !== input.realmId;
+    const changed =
+      existing !== null && existing.externalCompanyId !== input.realmId;
     if (existing && changed) {
       await tx.accountingExternalMapping.deleteMany({
         where: { companyId: subject.companyId, connectionId: existing.id },
@@ -507,7 +507,9 @@ async function persistRotatedTokens(
  * presenting a refresh token that process had already rotated, so we reload
  * instead of killing a healthy connection.
  */
-async function failDefinitively(connection: AccountingConnection): Promise<Step> {
+async function failDefinitively(
+  connection: AccountingConnection,
+): Promise<Step> {
   const marked = await prisma.accountingConnection.updateMany({
     where: {
       id: connection.id,

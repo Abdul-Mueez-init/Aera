@@ -95,7 +95,9 @@ export function verifyQboState(
 
   let json: unknown;
   try {
-    json = JSON.parse(Buffer.from(encodedPayload, "base64url").toString("utf8"));
+    json = JSON.parse(
+      Buffer.from(encodedPayload, "base64url").toString("utf8"),
+    );
   } catch {
     return null;
   }

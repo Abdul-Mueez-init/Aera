@@ -59,8 +59,7 @@ export interface QboTokenSet {
 }
 
 export type QboTokenResult =
-  | { kind: "ok"; tokens: QboTokenSet }
-  | { kind: "rejected" };
+  { kind: "ok"; tokens: QboTokenSet } | { kind: "rejected" };
 
 const tokenResponseSchema = z.object({
   access_token: z.string().min(1).max(8192),

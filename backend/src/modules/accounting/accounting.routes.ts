@@ -62,9 +62,13 @@ const callbackRateLimiter = rateLimit({
 
 // ---- static callback pages -------------------------------------------------
 
-type PageKey = "OK" | QboCallbackFailure | "BAD_REQUEST" | "RATE_LIMITED" | "INTERNAL";
+type PageKey =
+  "OK" | QboCallbackFailure | "BAD_REQUEST" | "RATE_LIMITED" | "INTERNAL";
 
-const PAGES: Record<PageKey, { status: number; title: string; message: string }> = {
+const PAGES: Record<
+  PageKey,
+  { status: number; title: string; message: string }
+> = {
   OK: {
     status: 200,
     title: "QuickBooks is connected",
@@ -98,7 +102,8 @@ const PAGES: Record<PageKey, { status: number; title: string; message: string }>
   NOT_CONFIGURED: {
     status: 503,
     title: "QuickBooks is not available yet",
-    message: "Connecting QuickBooks is not set up on this server. Contact support.",
+    message:
+      "Connecting QuickBooks is not set up on this server. Contact support.",
   },
   RATE_LIMITED: {
     status: 429,
@@ -185,23 +190,27 @@ const callbackQuerySchema = z.object({
   state: z.string().min(1).max(1024),
 });
 
-router.get("/quickbooks/callback", callbackRateLimiter, async (request, response) => {
-  try {
-    const query = callbackQuerySchema.safeParse(request.query);
-    if (!query.success) {
-      sendCallbackPage(response, "BAD_REQUEST");
-      return;
+router.get(
+  "/quickbooks/callback",
+  callbackRateLimiter,
+  async (request, response) => {
+    try {
+      const query = callbackQuerySchema.safeParse(request.query);
+      if (!query.success) {
+        sendCallbackPage(response, "BAD_REQUEST");
+        return;
+      }
+      const outcome = await completeQboConnection(query.data);
+      sendCallbackPage(response, outcome.ok ? "OK" : outcome.reason);
+    } catch (error) {
+      // Log the error kind only: never the query string, code, state or tokens.
+      logger.error(
+        { errorName: error instanceof Error ? error.name : "unknown" },
+        "QuickBooks callback failed unexpectedly",
+      );
+      sendCallbackPage(response, "INTERNAL");
     }
-    const outcome = await completeQboConnection(query.data);
-    sendCallbackPage(response, outcome.ok ? "OK" : outcome.reason);
-  } catch (error) {
-    // Log the error kind only: never the query string, code, state or tokens.
-    logger.error(
-      { errorName: error instanceof Error ? error.name : "unknown" },
-      "QuickBooks callback failed unexpectedly",
-    );
-    sendCallbackPage(response, "INTERNAL");
-  }
-});
+  },
+);
 
 export { router as accountingRouter };

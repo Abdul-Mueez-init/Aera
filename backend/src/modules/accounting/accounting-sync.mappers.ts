@@ -88,13 +88,16 @@ export function toInvoiceDto(
 }
 
 export function toPaymentDto(
-  payment: Pick<Payment, "amountMinor" | "method" | "receivedAt">,
+  payment: Pick<Payment, "amountMinor" | "currency" | "method" | "receivedAt">,
   invoiceExternalId: string,
+  customerExternalId: string,
   timeZone: string,
 ): AccountingPaymentDto {
   return {
     invoiceExternalId,
+    customerExternalId,
     amountMinor: payment.amountMinor.toString(),
+    currency: payment.currency,
     date: todayInTimezone(timeZone, payment.receivedAt),
     method: payment.method,
   };

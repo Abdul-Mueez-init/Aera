@@ -486,6 +486,7 @@ async function syncPayments(context: SyncContext): Promise<void> {
           customer: { status: "ACTIVE", deletedAt: null },
         },
       },
+      include: { invoice: { select: { customerId: true } } },
       orderBy: { id: "asc" },
       take,
       ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
@@ -500,6 +501,9 @@ async function syncPayments(context: SyncContext): Promise<void> {
     const invoiceMappings = await loadMappings(context, "INVOICE", [
       ...new Set(payments.map((payment) => payment.invoiceId)),
     ]);
+    const customerMappings = await loadMappings(context, "CUSTOMER", [
+      ...new Set(payments.map((payment) => payment.invoice.customerId)),
+    ]);
     for (const payment of payments) {
       // The ledger is immutable: once a payment is mapped it never changes.
       if (paymentMappings.has(payment.id)) {
@@ -513,8 +517,21 @@ async function syncPayments(context: SyncContext): Promise<void> {
       if (!invoiceMapping) continue;
 
       await processRecord(context, "PAYMENT", payment.id, async () => {
+        const customerMapping = customerMappings.get(
+          payment.invoice.customerId,
+        );
+        if (!customerMapping) {
+          throw new AccountingRecordSyncError(
+            `Customer ${payment.invoice.customerId} is not synced to the accounting system, so a payment on invoice ${payment.invoiceId} cannot be sent`,
+          );
+        }
         const created = await context.client.createPayment(
-          toPaymentDto(payment, invoiceMapping.externalId, context.timeZone),
+          toPaymentDto(
+            payment,
+            invoiceMapping.externalId,
+            customerMapping.externalId,
+            context.timeZone,
+          ),
         );
         await createMapping(context, "PAYMENT", payment.id, created);
         return "created";

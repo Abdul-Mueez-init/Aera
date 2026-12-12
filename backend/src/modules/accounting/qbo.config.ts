@@ -85,7 +85,8 @@ export function loadQboConfig(
       const url = new URL(redirectUri);
       const httpsOk = url.protocol === "https:";
       // http is tolerated for local sandbox work only.
-      const httpOk = url.protocol === "http:" && rawEnvironment !== "production";
+      const httpOk =
+        url.protocol === "http:" && rawEnvironment !== "production";
       redirectOk = httpsOk || httpOk;
     } catch {
       redirectOk = false;

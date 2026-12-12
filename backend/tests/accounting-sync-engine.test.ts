@@ -429,7 +429,9 @@ describe("accounting sync engine", () => {
       const invoiceMapping = (await mappingsOf(tenant, "INVOICE"))[0];
       expect(tenant.client.callsOf("createPayment")[0].dto).toEqual({
         invoiceExternalId: invoiceMapping.externalId,
+        customerExternalId: customerMapping.externalId,
         amountMinor: "7280",
+        currency: "USD",
         date: "2026-03-10",
         method: "BANK_TRANSFER",
       });
