@@ -1,6 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { z } from "zod";
 import { requireAuth, requireRole } from "../../common/auth/auth.middleware.js";
+import { idempotent } from "../../common/idempotency/idempotency.middleware.js";
 import {
   addJobNote,
   addJobPart,
@@ -263,21 +264,26 @@ router.post(
   },
 );
 
-router.post("/:jobId/status", requireAuth, async (request, response) => {
-  const parsed = statusSchema.safeParse(request.body);
-  if (!parsed.success) {
-    sendValidationError(response, parsed.error);
-    return;
-  }
-  response.status(200).json({
-    data: await transitionJob(
-      request.auth!,
-      routeId(request.params.jobId),
-      parsed.data.status as JobStatusValue,
-      parsed.data.reason,
-    ),
-  });
-});
+router.post(
+  "/:jobId/status",
+  requireAuth,
+  idempotent,
+  async (request, response) => {
+    const parsed = statusSchema.safeParse(request.body);
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+    response.status(200).json({
+      data: await transitionJob(
+        request.auth!,
+        routeId(request.params.jobId),
+        parsed.data.status as JobStatusValue,
+        parsed.data.reason,
+      ),
+    });
+  },
+);
 
 // Start an EN_ROUTE job with the customer handshake code (assigned
 // technician only). The role/assignment/state checks live in the service.
@@ -285,6 +291,7 @@ router.post(
   "/:jobId/start",
   requireAuth,
   handshakeRateLimiter,
+  idempotent,
   async (request, response) => {
     const parsed = startJobSchema.safeParse(request.body);
     if (!parsed.success) {
@@ -306,6 +313,7 @@ router.post(
 router.post(
   "/:jobId/start/override",
   requireAuth,
+  idempotent,
   async (request, response) => {
     const parsed = overrideStartSchema.safeParse(request.body);
     if (!parsed.success) {
@@ -332,20 +340,25 @@ router.get("/:jobId/findings", requireAuth, async (request, response) => {
   });
 });
 
-router.post("/:jobId/findings", requireAuth, async (request, response) => {
-  const parsed = findingSchema.safeParse(request.body);
-  if (!parsed.success) {
-    sendValidationError(response, parsed.error);
-    return;
-  }
-  response.status(201).json({
-    data: await addJobFinding(
-      request.auth!,
-      routeId(request.params.jobId),
-      parsed.data,
-    ),
-  });
-});
+router.post(
+  "/:jobId/findings",
+  requireAuth,
+  idempotent,
+  async (request, response) => {
+    const parsed = findingSchema.safeParse(request.body);
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+    response.status(201).json({
+      data: await addJobFinding(
+        request.auth!,
+        routeId(request.params.jobId),
+        parsed.data,
+      ),
+    });
+  },
+);
 
 router.post(
   "/:jobId/review",
@@ -502,70 +515,90 @@ router.post(
   },
 );
 
-router.post("/:jobId/photos", requireAuth, async (request, response) => {
-  const parsed = photoSchema.safeParse(request.body);
-  if (!parsed.success) {
-    sendValidationError(response, parsed.error);
-    return;
-  }
-  response.status(201).json({
-    data: await addJobPhoto(
-      request.auth!,
-      routeId(request.params.jobId),
-      parsed.data,
-    ),
-  });
-});
+router.post(
+  "/:jobId/photos",
+  requireAuth,
+  idempotent,
+  async (request, response) => {
+    const parsed = photoSchema.safeParse(request.body);
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+    response.status(201).json({
+      data: await addJobPhoto(
+        request.auth!,
+        routeId(request.params.jobId),
+        parsed.data,
+      ),
+    });
+  },
+);
 
-router.post("/:jobId/parts", requireAuth, async (request, response) => {
-  const parsed = partSchema.safeParse(request.body);
-  if (!parsed.success) {
-    sendValidationError(response, parsed.error);
-    return;
-  }
-  response.status(201).json({
-    data: await addJobPart(
-      request.auth!,
-      routeId(request.params.jobId),
-      parsed.data,
-    ),
-  });
-});
+router.post(
+  "/:jobId/parts",
+  requireAuth,
+  idempotent,
+  async (request, response) => {
+    const parsed = partSchema.safeParse(request.body);
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+    response.status(201).json({
+      data: await addJobPart(
+        request.auth!,
+        routeId(request.params.jobId),
+        parsed.data,
+      ),
+    });
+  },
+);
 
-router.post("/:jobId/complete", requireAuth, async (request, response) => {
-  const parsed = completionSchema.safeParse(request.body);
-  if (!parsed.success) {
-    sendValidationError(response, parsed.error);
-    return;
-  }
-  response.status(200).json({
-    data: await completeJob(
-      request.auth!,
-      routeId(request.params.jobId),
-      parsed.data.summary,
-      {
-        autoInvoice: parsed.data.autoInvoice,
-        allowZeroAmountInvoice: parsed.data.allowZeroAmountInvoice,
-      },
-    ),
-  });
-});
+router.post(
+  "/:jobId/complete",
+  requireAuth,
+  idempotent,
+  async (request, response) => {
+    const parsed = completionSchema.safeParse(request.body);
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+    response.status(200).json({
+      data: await completeJob(
+        request.auth!,
+        routeId(request.params.jobId),
+        parsed.data.summary,
+        {
+          autoInvoice: parsed.data.autoInvoice,
+          allowZeroAmountInvoice: parsed.data.allowZeroAmountInvoice,
+        },
+      ),
+    });
+  },
+);
 
-router.post("/:jobId/notes", requireAuth, async (request, response) => {
-  const parsed = noteSchema.safeParse(request.body);
-  if (!parsed.success) {
-    sendValidationError(response, parsed.error);
-    return;
-  }
-  response.status(201).json({
-    data: await addJobNote(
-      request.auth!,
-      routeId(request.params.jobId),
-      parsed.data.body,
-      parsed.data.visibility as NoteVisibilityValue,
-    ),
-  });
-});
+router.post(
+  "/:jobId/notes",
+  requireAuth,
+  idempotent,
+  async (request, response) => {
+    const parsed = noteSchema.safeParse(request.body);
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+    response.status(201).json({
+      data: await addJobNote(
+        request.auth!,
+        routeId(request.params.jobId),
+        parsed.data.body,
+        parsed.data.visibility as NoteVisibilityValue,
+      ),
+    });
+  },
+);
 
 router.get("/:jobId/history", requireAuth, async (request, response) => {
   response.status(200).json({

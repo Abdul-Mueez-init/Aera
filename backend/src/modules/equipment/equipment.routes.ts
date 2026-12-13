@@ -2,6 +2,7 @@ import { Router, type Response } from "express";
 import { z } from "zod";
 import { requireAuth, requireRole } from "../../common/auth/auth.middleware.js";
 import type { AuthContext } from "../../common/auth/auth.types.js";
+import { idempotent } from "../../common/idempotency/idempotency.middleware.js";
 import {
   createEquipment,
   createJobEquipment,
@@ -221,6 +222,7 @@ jobEquipmentRouter.post(
   "/:jobId/equipment",
   requireAuth,
   requireRole(...readEquipment),
+  idempotent,
   async (request, response) => {
     const params = jobParamsSchema.safeParse(request.params);
     if (!params.success) {

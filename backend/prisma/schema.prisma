@@ -383,6 +383,7 @@ model User {
   invoiceDisputeEvents       InvoiceDisputeEvent[]      @relation("InvoiceDisputeEventActors")
   authoredFindings           JobFinding[]               @relation("JobFindingAuthors")
   assignedChangeRequests     JobChangeRequest[]         @relation("JobChangeRequestTechnicians")
+  idempotencyKeys            IdempotencyKey[]
   authorizedChangeRequests   JobChangeRequest[]         @relation("JobChangeRequestAuthorizers")
   reviewedJobs               Job[]                      @relation("JobReviewers")
   pickedAppointmentProposals AppointmentProposal[]      @relation("ProposalPicker")
@@ -465,6 +466,7 @@ model Company {
   aiConversations               AiConversation[]
   counters                      CompanyCounter[]
   presignedUploads              PresignedUpload[]
+  idempotencyKeys               IdempotencyKey[]
   paymentOperations             PaymentOperation[]
   invoiceReminderClaims         InvoiceReminderClaim[]
   quoteAcceptances              QuoteAcceptance[]
@@ -1639,6 +1641,30 @@ model CompanyCounter {
   @@unique([companyId, kind], name: "companyId_kind")
   @@index([companyId, kind])
   @@map("company_counters")
+}
+
+// Task 1.13a — one row per (company, client Idempotency-Key). A null
+// responseStatus means the first request has not finished.
+model IdempotencyKey {
+  id             String      @id @default(uuid()) @db.Uuid
+  companyId      String      @db.Uuid
+  key            String      @db.Uuid
+  userId         String      @db.Uuid
+  role           CompanyMemberRole
+  fingerprint    String
+  claimToken     String      @db.Uuid
+  claimedAt      DateTime
+  responseStatus Int?
+  responseBody   String?
+  createdAt      DateTime    @default(now())
+  expiresAt      DateTime
+  company        Company     @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  user           User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([companyId, key])
+  @@index([expiresAt])
+  @@index([userId])
+  @@map("idempotency_keys")
 }
 
 model PresignedUpload {
