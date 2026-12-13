@@ -35,7 +35,10 @@ import {
   verifyOAuthState,
   verifyQboState,
 } from "../src/modules/accounting/qbo.state.js";
-import { XeroTransientError } from "../src/modules/accounting/xero.oauth.js";
+import {
+  XeroTransientError,
+  pickXeroTenant,
+} from "../src/modules/accounting/xero.oauth.js";
 import {
   completeXeroConnection,
   getValidXeroAccessToken,
@@ -199,7 +202,8 @@ function tokenResponse(opts: {
       refresh_token: opts.refresh,
       expires_in: opts.expiresIn ?? 1800,
       token_type: "Bearer",
-      scope: "offline_access accounting.contacts accounting.invoices accounting.payments accounting.settings",
+      scope:
+        "offline_access accounting.contacts accounting.invoices accounting.payments accounting.settings",
     }),
     { status: 200, headers: { "content-type": "application/json" } },
   );
@@ -467,6 +471,45 @@ describe("owner-only gates", () => {
   });
 });
 
+// ---- tenant choice: stored-organisation preference -------------------------------
+
+describe("pickXeroTenant preference", () => {
+  const oldest = org(
+    "c0000000-0000-4000-8000-0000000000a1",
+    TENANT_A,
+    "2024-01-01T00:00:00",
+  );
+  const newer = org(
+    "c0000000-0000-4000-8000-0000000000b1",
+    TENANT_B,
+    "2025-06-01T00:00:00",
+  );
+
+  it("returns the preferred ORGANISATION even when it is not the oldest", () => {
+    expect(pickXeroTenant([oldest, newer], TENANT_B)?.tenantId).toBe(TENANT_B);
+  });
+
+  it("uses the oldest rule when the preferred tenant is absent, null or undefined", () => {
+    const absent = "33333333-3333-4333-8333-333333333333";
+    for (const preferred of [absent, null, undefined]) {
+      expect(pickXeroTenant([newer, oldest], preferred)?.tenantId).toBe(
+        TENANT_A,
+      );
+    }
+  });
+
+  it("never prefers a PRACTICE connection", () => {
+    const practice: Conn = {
+      id: "c0000000-0000-4000-8000-0000000000c1",
+      tenantId: TENANT_B,
+      tenantType: "PRACTICE",
+    };
+    expect(pickXeroTenant([oldest, practice], TENANT_B)?.tenantId).toBe(
+      TENANT_A,
+    );
+  });
+});
+
 // ---- callback ----------------------------------------------------------------
 
 describe("GET /accounting/xero/callback", () => {
@@ -592,6 +635,226 @@ describe("GET /accounting/xero/callback", () => {
     expect((await connectionOf(owner.companyId))!.externalCompanyId).toBe(
       TENANT_A,
     );
+  });
+
+  /**
+   * Routes the mock like Xero: GET /connections WITH ?authEventId= answers
+   * `narrowed`, without it `all`. A re-consent to an already-linked
+   * organisation leaves the narrowed list empty while `all` still has it.
+   * The service is called directly (like connectViaFlow) so these tests do not
+   * consume the HTTP callback's rate limit.
+   */
+  function consentAwareApi(
+    access: string,
+    narrowed: Conn[],
+    all: Conn[] | (() => Response),
+  ) {
+    const base = xeroApi({ access });
+    return async (url: string | URL, init?: RequestInit) => {
+      const target = String(url);
+      const isList =
+        target.startsWith(CONNECTIONS_URL) &&
+        !target.startsWith(`${CONNECTIONS_URL}/`);
+      if (!isList) return base(url, init);
+      const list = target.includes("authEventId=") ? narrowed : all;
+      if (typeof list === "function") return list();
+      return new Response(JSON.stringify(list), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
+  }
+
+  const urlsCalled = () => callCalls().map((call) => call.url);
+  const NARROWED_URL = `${CONNECTIONS_URL}?authEventId=${EVENT_ID}`;
+
+  it("re-consent: falls back to the unfiltered list when the narrowed list is empty", async () => {
+    const owner = await registerOwner("cb-reconsent");
+    const { state } = await startFlow(owner);
+    const access = jwt(EVENT_ID, "reconsent");
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(
+      consentAwareApi(
+        access,
+        [],
+        [org("c0000000-0000-4000-8000-000000000001", TENANT_A)],
+      ),
+    );
+
+    const outcome = await completeXeroConnection({
+      code: "auth-code-1",
+      state,
+    });
+
+    expect(outcome).toEqual({ ok: true });
+    expect(urlsCalled()).toEqual([TOKEN_URL, NARROWED_URL, CONNECTIONS_URL]);
+    const row = await connectionOf(owner.companyId);
+    expect(row!.status).toBe("CONNECTED");
+    expect(row!.externalCompanyId).toBe(TENANT_A);
+    expect(
+      decryptToken(
+        row!.accessTokenEncrypted!,
+        xeroTokenContext(owner.companyId),
+      ),
+    ).toBe(access);
+  });
+
+  it("falls back when the narrowed list has only PRACTICE connections", async () => {
+    const owner = await registerOwner("cb-fb-practice");
+    const { state } = await startFlow(owner);
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(
+      consentAwareApi(
+        jwt(EVENT_ID, "fb-practice"),
+        [
+          {
+            id: "c0000000-0000-4000-8000-0000000000aa",
+            tenantId: TENANT_B,
+            tenantType: "PRACTICE",
+          },
+        ],
+        [org("c0000000-0000-4000-8000-000000000001", TENANT_A)],
+      ),
+    );
+
+    expect(
+      await completeXeroConnection({ code: "auth-code-1", state }),
+    ).toEqual({ ok: true });
+    expect(urlsCalled()).toEqual([TOKEN_URL, NARROWED_URL, CONNECTIONS_URL]);
+    expect((await connectionOf(owner.companyId))!.externalCompanyId).toBe(
+      TENANT_A,
+    );
+  });
+
+  it("does not call the unfiltered list when the narrowed list has an ORGANISATION", async () => {
+    const owner = await registerOwner("cb-fb-skip");
+    const { state } = await startFlow(owner);
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(
+      consentAwareApi(
+        jwt(EVENT_ID, "fb-skip"),
+        [org("c0000000-0000-4000-8000-000000000001", TENANT_A)],
+        [org("c0000000-0000-4000-8000-0000000000bb", TENANT_B)],
+      ),
+    );
+
+    expect(
+      await completeXeroConnection({ code: "auth-code-1", state }),
+    ).toEqual({ ok: true });
+    expect(urlsCalled()).toEqual([TOKEN_URL, NARROWED_URL]);
+    expect((await connectionOf(owner.companyId))!.externalCompanyId).toBe(
+      TENANT_A,
+    );
+  });
+
+  it("fallback keeps the organisation already stored for the company, not the oldest", async () => {
+    const owner = await registerOwner("cb-fb-prefer");
+    await connectViaFlow(owner, { tenantId: TENANT_B });
+    const { state } = await startFlow(owner);
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(
+      consentAwareApi(
+        jwt(EVENT_ID, "fb-prefer"),
+        [],
+        [
+          org(
+            "c0000000-0000-4000-8000-0000000000a1",
+            TENANT_A,
+            "2024-01-01T00:00:00",
+          ),
+          org(
+            "c0000000-0000-4000-8000-0000000000b1",
+            TENANT_B,
+            "2025-06-01T00:00:00",
+          ),
+        ],
+      ),
+    );
+
+    expect(
+      await completeXeroConnection({ code: "auth-code-1", state }),
+    ).toEqual({ ok: true });
+    expect((await connectionOf(owner.companyId))!.externalCompanyId).toBe(
+      TENANT_B,
+    );
+  });
+
+  it("fallback uses the oldest rule when the stored organisation is not in the list", async () => {
+    const owner = await registerOwner("cb-fb-oldest");
+    await connectViaFlow(owner, { tenantId: TENANT_B });
+    const { state } = await startFlow(owner);
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(
+      consentAwareApi(
+        jwt(EVENT_ID, "fb-oldest"),
+        [],
+        [
+          org(
+            "c0000000-0000-4000-8000-0000000000c1",
+            "33333333-3333-4333-8333-333333333333",
+            "2025-01-01T00:00:00",
+          ),
+          org(
+            "c0000000-0000-4000-8000-0000000000a1",
+            TENANT_A,
+            "2024-01-01T00:00:00",
+          ),
+        ],
+      ),
+    );
+
+    expect(
+      await completeXeroConnection({ code: "auth-code-1", state }),
+    ).toEqual({ ok: true });
+    expect((await connectionOf(owner.companyId))!.externalCompanyId).toBe(
+      TENANT_A,
+    );
+  });
+
+  it("answers NO_ORGANISATION and stores nothing only when the unfiltered list has none either", async () => {
+    const owner = await registerOwner("cb-fb-none");
+    const { state } = await startFlow(owner);
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(
+      consentAwareApi(jwt(EVENT_ID, "fb-none"), [], []),
+    );
+
+    expect(
+      await completeXeroConnection({ code: "auth-code-1", state }),
+    ).toEqual({ ok: false, reason: "NO_ORGANISATION" });
+    expect(urlsCalled()).toEqual([TOKEN_URL, NARROWED_URL, CONNECTIONS_URL]);
+    expect(await connectionOf(owner.companyId)).toBeNull();
+  });
+
+  it("makes no second /connections call when the token has no auth event", async () => {
+    const owner = await registerOwner("cb-fb-noevent");
+    const { state } = await startFlow(owner);
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(consentAwareApi(jwt(null), [], []));
+
+    expect(
+      await completeXeroConnection({ code: "auth-code-1", state }),
+    ).toEqual({ ok: false, reason: "NO_ORGANISATION" });
+    expect(urlsCalled()).toEqual([TOKEN_URL, CONNECTIONS_URL]);
+    expect(await connectionOf(owner.companyId)).toBeNull();
+  });
+
+  it("answers PROVIDER_UNAVAILABLE and stores nothing when the fallback call fails", async () => {
+    const owner = await registerOwner("cb-fb-fail");
+    const { state } = await startFlow(owner);
+    fetchMock.mockReset();
+    fetchMock.mockImplementation(
+      consentAwareApi(
+        jwt(EVENT_ID, "fb-fail"),
+        [],
+        () => new Response("", { status: 500 }),
+      ),
+    );
+
+    expect(
+      await completeXeroConnection({ code: "auth-code-1", state }),
+    ).toEqual({ ok: false, reason: "PROVIDER_UNAVAILABLE" });
+    expect(await connectionOf(owner.companyId)).toBeNull();
   });
 
   it("stores nothing when Xero returns no ORGANISATION (400) or /connections fails (502)", async () => {
@@ -1101,7 +1364,8 @@ describe("getValidXeroAccessToken", () => {
           Date.now() + (opts.expiresInMs ?? -60_000),
         ),
         refreshTokenExpiresAt: new Date(Date.now() + 86_400_000),
-        scopes: "offline_access accounting.contacts accounting.invoices accounting.payments accounting.settings",
+        scopes:
+          "offline_access accounting.contacts accounting.invoices accounting.payments accounting.settings",
         connectedById: owner.userId,
       },
     });

@@ -127,6 +127,35 @@ export type XeroCallbackOutcome =
   { ok: true } | { ok: false; reason: XeroCallbackFailure };
 
 /**
+ * Finds the Xero organisation to connect, or null when there is none.
+ *
+ * First narrows GET /connections to this consent (`authEventId`) so an
+ * organisation from an EARLIER consent is not picked by mistake. But when the
+ * user re-consents to an organisation Aera/Xero already links, Xero reuses that
+ * existing connection, which keeps its ORIGINAL authEventId; the narrowed list
+ * is then empty although the organisation is connected. Only in that case
+ * (no ORGANISATION in the narrowed list) we fall back to the unfiltered list
+ * and apply the same selection rule, except that `preferredTenantId` (the
+ * organisation already stored for this company) wins when it is among them.
+ * The narrowed-list path is unchanged. Throws XeroTransientError if a call
+ * fails.
+ */
+async function findXeroTenantId(
+  accessToken: string,
+  preferredTenantId: string | null,
+  deps: XeroDeps,
+): Promise<string | null> {
+  const authEventId = readAuthEventId(accessToken);
+  const narrowed = pickXeroTenant(
+    await fetchXeroConnections(accessToken, authEventId, deps),
+  );
+  // Without an authEventId the first call already was the unfiltered list.
+  if (narrowed || !authEventId) return narrowed?.tenantId ?? null;
+  const all = await fetchXeroConnections(accessToken, undefined, deps);
+  return pickXeroTenant(all, preferredTenantId)?.tenantId ?? null;
+}
+
+/**
  * Handles the Xero redirect. Expected failures are returned, not thrown, so
  * the route can render a static page for each; unexpected errors propagate.
  *
@@ -135,12 +164,11 @@ export type XeroCallbackOutcome =
  * then the single-use code is spent. After the exchange, the organisation
  * (tenant) is looked up; nothing is stored unless that succeeds.
  *
- * Tenant choice (V1): GET /connections narrowed to this consent's
- * `authEventId` (read from the new access token) so organisations the user
- * authorized in an EARLIER consent are not picked by mistake; of those, the
- * oldest ORGANISATION connection wins (`pickXeroTenant`). Any other
- * organisation authorized in the same consent stays connected at Xero but is
- * unused by Aera.
+ * Tenant choice (V1): see `findXeroTenantId` — GET /connections narrowed to
+ * this consent's `authEventId`, falling back to the unfiltered list when the
+ * narrowed list has no ORGANISATION (re-consent to an already-linked
+ * organisation). The oldest ORGANISATION connection wins (`pickXeroTenant`).
+ * Any other organisation stays connected at Xero but is unused by Aera.
  */
 export async function completeXeroConnection(
   input: { code: string; state: string },
@@ -180,6 +208,19 @@ export async function completeXeroConnection(
     throw error;
   }
 
+  // The organisation already linked to this company, if any: preferred when
+  // the unfiltered fallback list is needed (see findXeroTenantId). Read before
+  // the one-time code is spent, so a database failure cannot burn the code.
+  const stored = await prisma.accountingConnection.findUnique({
+    where: {
+      companyId_provider: {
+        companyId: subject.companyId,
+        provider: XERO_PROVIDER,
+      },
+    },
+    select: { externalCompanyId: true },
+  });
+
   let result: XeroTokenResult;
   let tenantId: string | null;
   try {
@@ -187,12 +228,11 @@ export async function completeXeroConnection(
     if (result.kind === "rejected") {
       return { ok: false, reason: "CODE_REJECTED" };
     }
-    const connections = await fetchXeroConnections(
+    tenantId = await findXeroTenantId(
       result.tokens.accessToken,
-      readAuthEventId(result.tokens.accessToken),
+      stored?.externalCompanyId ?? null,
       deps,
     );
-    tenantId = pickXeroTenant(connections)?.tenantId ?? null;
   } catch (error) {
     if (error instanceof XeroTransientError) {
       return { ok: false, reason: "PROVIDER_UNAVAILABLE" };

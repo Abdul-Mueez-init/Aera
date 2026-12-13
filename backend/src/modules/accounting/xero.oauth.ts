@@ -286,9 +286,14 @@ export async function fetchXeroConnections(
  * V1 tenant choice: among ORGANISATION connections (never PRACTICE), the
  * OLDEST by createdDateUtc, ties broken by tenantId — deterministic whatever
  * order Xero returns them in. Null when there is none.
+ *
+ * When `preferredTenantId` (the organisation already stored for this company)
+ * is among the ORGANISATION connections it wins over the oldest-first rule, so
+ * a re-consent never silently switches an already-linked organisation.
  */
 export function pickXeroTenant(
   connections: XeroConnectionInfo[],
+  preferredTenantId?: string | null,
 ): XeroConnectionInfo | null {
   const organisations = connections
     .filter((connection) => connection.tenantType === "ORGANISATION")
@@ -297,7 +302,10 @@ export function pickXeroTenant(
         (a.createdDateUtc ?? "").localeCompare(b.createdDateUtc ?? "") ||
         a.tenantId.localeCompare(b.tenantId),
     );
-  return organisations[0] ?? null;
+  const preferred = preferredTenantId
+    ? organisations.find((c) => c.tenantId === preferredTenantId)
+    : undefined;
+  return preferred ?? organisations[0] ?? null;
 }
 
 /**
