@@ -580,6 +580,30 @@ void main() {
     });
   });
 
+  group('owner-only routes', () {
+    test('OWNER may open Accounting', () {
+      expect(_redirect(AuthGate.signedIn, '/accounting', role: 'OWNER'), isNull);
+    });
+
+    test('DISPATCHER is sent to the dashboard', () {
+      expect(
+        _redirect(AuthGate.signedIn, '/accounting', role: 'DISPATCHER'),
+        '/dashboard',
+      );
+    });
+
+    test('TECHNICIAN is sent to technician home', () {
+      expect(
+        _redirect(AuthGate.signedIn, '/accounting', role: 'TECHNICIAN'),
+        '/technician-home',
+      );
+    });
+
+    test('signed out goes to Welcome', () {
+      expect(_redirect(AuthGate.signedOut, '/accounting'), '/welcome');
+    });
+  });
+
   group('helpers', () {
     test('roleHome', () {
       expect(roleHome('TECHNICIAN'), '/technician-home');

@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import '../auth/data/auth_repository.dart';
 import '../auth/providers/auth_provider.dart';
+import '../accounting/accounting_copy.dart';
 import '../../core/theme/aera_colors.dart';
 import '../../core/theme/aera_typography.dart';
 import '../../core/widgets/aera_card.dart';
@@ -165,6 +166,16 @@ class MoreScreen extends ConsumerWidget {
             subtitle: 'Company name, timezone and currency',
             route: '/company-settings',
           ),
+          // Owner only: every accounting endpoint is OWNER-only on the
+          // server, and the route guard turns other roles away.
+          if (role == 'OWNER')
+            _navItem(
+              context,
+              icon: Icons.account_balance_outlined,
+              title: AccountingCopy.screenTitle,
+              subtitle: AccountingCopy.moreTileSubtitle,
+              route: '/accounting',
+            ),
           _navItem(
             context,
             icon: Icons.person,

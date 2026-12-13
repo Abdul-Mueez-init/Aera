@@ -73,6 +73,11 @@ const Set<String> _managerOnlyExact = {
   '/create-service-request',
 };
 
+/// Routes only the OWNER may open. Dispatchers are sent home; technicians are
+/// already kept out by the allow-list above. The server enforces OWNER on
+/// every call behind these screens as well.
+const Set<String> _ownerOnlyExact = {'/accounting'};
+
 const List<String> _technicianPrefixes = [
   '/technician/', // job brief, en route, work, evidence, complete
   '/jobs/', // job detail (opened from the job brief); NOT the '/jobs' list
@@ -200,6 +205,9 @@ String? resolveRedirect({
           (_managerOnlyExact.contains(p) ||
               p.startsWith('/service-requests/'))) {
         return kTechnicianHomePath;
+      }
+      if (role != 'OWNER' && _ownerOnlyExact.contains(p)) {
+        return roleHome(role);
       }
       return null;
   }
