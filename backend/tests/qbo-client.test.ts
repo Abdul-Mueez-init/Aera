@@ -26,12 +26,12 @@ import {
   type QboClientDeps,
 } from "../src/modules/accounting/qbo.client.js";
 import {
-  QboAmount,
-  QboInvalidInputError,
+  AccountingAmount,
+  AccountingInvalidInputError,
   currencyExponent,
   minorToDecimalString,
-  stringifyQboBody,
-} from "../src/modules/accounting/qbo.money.js";
+  stringifyAmountBody,
+} from "../src/modules/accounting/accounting.money.js";
 import { QboTransientError } from "../src/modules/accounting/qbo.oauth.js";
 
 // ------------------------------------------------------------------ harness
@@ -188,7 +188,9 @@ describe("minorToDecimalString", () => {
   it.each(["", "-1", "1.5", "abc", "1e3", " 12", "12 "])(
     "rejects %j",
     (bad) => {
-      expect(() => minorToDecimalString(bad, 2)).toThrow(QboInvalidInputError);
+      expect(() => minorToDecimalString(bad, 2)).toThrow(
+        AccountingInvalidInputError,
+      );
     },
   );
 
@@ -196,23 +198,45 @@ describe("minorToDecimalString", () => {
     expect(currencyExponent("USD")).toBe(2);
     expect(currencyExponent("JPY")).toBe(0);
     expect(currencyExponent("KWD")).toBe(3);
-    expect(() => currencyExponent("NOPE")).toThrow(QboInvalidInputError);
+    expect(() => currencyExponent("NOPE")).toThrow(AccountingInvalidInputError);
   });
 });
 
-describe("stringifyQboBody", () => {
+describe("stringifyAmountBody", () => {
   it("writes amounts as exact number literals, even above 2^53", () => {
-    const body = stringifyQboBody({
-      Amount: QboAmount.fromMinor("9007199254740993", 2),
-      Small: QboAmount.fromMinor("5", 2),
+    const body = stringifyAmountBody({
+      Amount: AccountingAmount.fromMinor("9007199254740993", 2),
+      Small: AccountingAmount.fromMinor("5", 2),
     });
     expect(body).toBe('{"Amount":90071992547409.93,"Small":0.05}');
   });
 
+  it("writes a negated amount as a negative literal, never -0", () => {
+    const body = stringifyAmountBody({
+      Discount: AccountingAmount.fromMinor("500", 2, { negate: true }),
+      Cents: AccountingAmount.fromMinor("5", 2, { negate: true }),
+      Zero: AccountingAmount.fromMinor("0", 2, { negate: true }),
+      Whole: AccountingAmount.fromMinor("1234", 0, { negate: true }),
+      Huge: AccountingAmount.fromMinor("9007199254740993", 2, { negate: true }),
+    });
+    expect(body).toBe(
+      '{"Discount":-5.00,"Cents":-0.05,"Zero":0.00,"Whole":-1234,"Huge":-90071992547409.93}',
+    );
+  });
+
+  it("still refuses a negative SOURCE amount (negation is explicit only)", () => {
+    expect(() => AccountingAmount.fromMinor("-500", 2)).toThrow(
+      AccountingInvalidInputError,
+    );
+    expect(() =>
+      AccountingAmount.fromMinor("-500", 2, { negate: true }),
+    ).toThrow(AccountingInvalidInputError);
+  });
+
   it("cannot be spoofed by text that looks like an amount marker", () => {
-    const body = stringifyQboBody({
+    const body = stringifyAmountBody({
       Description: 'say "hi" 12345678-1234-1234-1234-123456789012:99.99',
-      Amount: QboAmount.fromMinor("100", 2),
+      Amount: AccountingAmount.fromMinor("100", 2),
     });
     const parsed = JSON.parse(body) as { Description: string; Amount: number };
     expect(parsed.Description).toContain(
@@ -305,7 +329,7 @@ describe("transport", () => {
         } as unknown as AccountingConnection,
         { apiBaseUrl: BASE },
       ),
-    ).toThrow(QboInvalidInputError);
+    ).toThrow(AccountingInvalidInputError);
   });
 });
 
@@ -675,7 +699,7 @@ describe("invoice create", () => {
       route(isQuery("from Account"), () => json(200, { QueryResponse: {} })),
     ]);
     await expect(h.client.createInvoice(INVOICE)).rejects.toBeInstanceOf(
-      QboInvalidInputError,
+      AccountingInvalidInputError,
     );
   });
 
@@ -777,13 +801,13 @@ describe("invoice create", () => {
         { externalId: "130", externalVersion: "3" },
         { ...INVOICE, totalMinor: "5001" },
       ),
-    ).rejects.toBeInstanceOf(QboInvalidInputError);
+    ).rejects.toBeInstanceOf(AccountingInvalidInputError);
     await expect(
       h.client.createInvoice({ ...INVOICE, totalMinor: "5001" }),
-    ).rejects.toBeInstanceOf(QboInvalidInputError);
+    ).rejects.toBeInstanceOf(AccountingInvalidInputError);
     await expect(
       h.client.createInvoice({ ...INVOICE, lines: [], totalMinor: "0" }),
-    ).rejects.toBeInstanceOf(QboInvalidInputError);
+    ).rejects.toBeInstanceOf(AccountingInvalidInputError);
     // Validation is pure: nothing may have been sent, not even a lookup.
     expect(h.calls).toHaveLength(0);
   });

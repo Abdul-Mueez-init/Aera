@@ -18,7 +18,7 @@
  *                       `fault`/`error` (gateway/auth) spellings are read.
  *   QboTransientError   network, timeout, 429, 5xx, or a body that is not the
  *                       JSON we expect (reused from qbo.oauth.ts).
- *   QboInvalidInputError / QboTotalMismatchError — see below.
+ *   AccountingInvalidInputError / QboTotalMismatchError — see below.
  *
  * DISPLAY-NAME COLLISIONS. QuickBooks keeps one namespace for customers,
  * vendors and employees, so a different "John Smith" can already exist
@@ -78,12 +78,12 @@ import type { AccountingProviderRegistry } from "./accounting-provider.registry.
 import { AccountingConnectionNotFoundError } from "./accounting-sync.errors.js";
 import { QBO_PROVIDER, loadQboConfig } from "./qbo.config.js";
 import {
+  AccountingAmount,
+  AccountingInvalidInputError,
   currencyExponent,
   minorToDecimalString,
-  QboAmount,
-  QboInvalidInputError,
-  stringifyQboBody,
-} from "./qbo.money.js";
+  stringifyAmountBody,
+} from "./accounting.money.js";
 import {
   QBO_DEFAULT_TIMEOUT_MS,
   QboTransientError,
@@ -246,7 +246,7 @@ export function createQboClient(
   }
   const realmId = connection.externalCompanyId;
   if (!realmId) {
-    throw new QboInvalidInputError(
+    throw new AccountingInvalidInputError(
       "This QuickBooks connection has no company ID. Reconnect QuickBooks.",
     );
   }
@@ -293,7 +293,9 @@ export function createQboClient(
           Accept: "application/json",
           ...(method === "POST" ? { "Content-Type": "application/json" } : {}),
         },
-        ...(method === "POST" ? { body: stringifyQboBody(options.body) } : {}),
+        ...(method === "POST"
+          ? { body: stringifyAmountBody(options.body) }
+          : {}),
         signal: AbortSignal.timeout(deps.timeoutMs ?? QBO_DEFAULT_TIMEOUT_MS),
         // Never follow a redirect with the bearer token attached.
         redirect: "error",
@@ -517,7 +519,7 @@ export function createQboClient(
       .map(parseEntity)
       .sort((a, b) => compareIds(a.Id, b.Id));
     if (!accounts[0]) {
-      throw new QboInvalidInputError(
+      throw new AccountingInvalidInputError(
         "QuickBooks has no income account to attach the Aera Services item to",
       );
     }
@@ -536,7 +538,7 @@ export function createQboClient(
    */
   function validateInvoice(invoice: AccountingInvoiceDto): void {
     if (invoice.lines.length === 0) {
-      throw new QboInvalidInputError(
+      throw new AccountingInvalidInputError(
         `Invoice ${invoice.invoiceNumber} has no line items, which QuickBooks requires`,
       );
     }
@@ -552,7 +554,7 @@ export function createQboClient(
       linesTotal - BigInt(invoice.discountMinor) + BigInt(invoice.taxMinor) !==
       BigInt(invoice.totalMinor)
     ) {
-      throw new QboInvalidInputError(
+      throw new AccountingInvalidInputError(
         `Invoice ${invoice.invoiceNumber}: lines, discount and tax do not add up to the total`,
       );
     }
@@ -565,7 +567,8 @@ export function createQboClient(
     includeZeroTax: boolean,
   ): Record<string, unknown> {
     const exponent = currencyExponent(invoice.currency);
-    const amount = (minor: string) => QboAmount.fromMinor(minor, exponent);
+    const amount = (minor: string) =>
+      AccountingAmount.fromMinor(minor, exponent);
     const discount = BigInt(invoice.discountMinor);
     const tax = BigInt(invoice.taxMinor);
 
@@ -681,7 +684,7 @@ export function createQboClient(
     payment: AccountingPaymentDto,
   ): Promise<ExternalRecordRef> {
     const exponent = currencyExponent(payment.currency);
-    const amount = QboAmount.fromMinor(payment.amountMinor, exponent);
+    const amount = AccountingAmount.fromMinor(payment.amountMinor, exponent);
     const entity = await post("payment", "Payment", {
       CustomerRef: { value: payment.customerExternalId },
       TotalAmt: amount,

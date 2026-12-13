@@ -13,16 +13,20 @@
  * its QBO_* settings lazily, so a server without them still boots and a sync
  * attempt simply fails with a recorded, readable error.
  *
- * Xero joins here in 1.11 with one more line.
+ * Xero joined in 1.11b with one more line. It needs no boot-time configuration
+ * either: the client reads its tokens lazily (xero.service.ts), and the XERO_*
+ * settings are only read by the connect/refresh flow.
  */
 import {
   accountingProviderRegistry,
   type AccountingProviderRegistry,
 } from "./accounting-provider.registry.js";
 import { registerQboProvider } from "./qbo.client.js";
+import { registerXeroProvider } from "./xero.client.js";
 
 export function registerAccountingProviders(
   registry: AccountingProviderRegistry = accountingProviderRegistry,
 ): void {
   registerQboProvider(registry);
+  registerXeroProvider(registry);
 }
