@@ -30,7 +30,19 @@ import { aiRouter } from "./modules/ai/ai.routes.js";
 import { requestRouter } from "./modules/requests/request.routes.js";
 import { trackingRouter } from "./modules/tracking/tracking.routes.js";
 
-const OAUTH_CALLBACK_PATH = "/api/v1/accounting/quickbooks/callback";
+// OAuth callbacks carry a one-time code and a signed state in the query string.
+const OAUTH_CALLBACK_PATHS = [
+  "/api/v1/accounting/quickbooks/callback",
+  "/api/v1/accounting/xero/callback",
+] as const;
+
+/** The path to log: callback paths lose their query string. */
+function loggablePath(originalUrl: string): string {
+  const callback = OAUTH_CALLBACK_PATHS.find((path) =>
+    originalUrl.startsWith(path),
+  );
+  return callback ?? originalUrl;
+}
 
 export function buildApp() {
   const app = express();
@@ -96,11 +108,10 @@ export function buildApp() {
         {
           requestId,
           method: request.method,
-          // The QuickBooks callback carries a one-time OAuth code and a signed
-          // state in its query string; those must never reach the logs.
-          path: request.originalUrl.startsWith(OAUTH_CALLBACK_PATH)
-            ? OAUTH_CALLBACK_PATH
-            : request.originalUrl,
+          // The QuickBooks and Xero callbacks carry a one-time OAuth code and a
+          // signed state in their query strings; those must never reach the
+          // logs.
+          path: loggablePath(request.originalUrl),
           statusCode: response.statusCode,
           responseTimeMs: Date.now() - startedAt,
         },

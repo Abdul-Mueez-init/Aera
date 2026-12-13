@@ -5,6 +5,8 @@
  *   GET  /connections                 OWNER only (tenant from the access token)
  *   POST /quickbooks/connect          OWNER only
  *   POST /quickbooks/disconnect       OWNER only
+ *   POST /xero/connect                OWNER only (1.11a)
+ *   POST /xero/disconnect             OWNER only (1.11a)
  *   POST /sync                        OWNER only; manual sync of the company's
  *                                     own connection (1.10c)
  *   GET  /sync-runs                   OWNER only; the company's runs
@@ -17,6 +19,8 @@
  *                                     OWNER of that company. Responds with
  *                                     STATIC HTML only: no request value is
  *                                     ever echoed back.
+ *   GET  /xero/callback               same model as the QuickBooks callback,
+ *                                     for Xero's browser redirect (1.11a).
  * Anyone else gets 401/403 from the shared auth middleware.
  */
 import { Router, type Response } from "express";
@@ -36,6 +40,12 @@ import {
   listAccountingConnections,
   type QboCallbackFailure,
 } from "./qbo.service.js";
+import {
+  buildXeroAuthorizeUrl,
+  completeXeroConnection,
+  disconnectXero,
+  type XeroCallbackFailure,
+} from "./xero.service.js";
 
 const router = Router();
 
@@ -59,72 +69,95 @@ const accountingRateLimiter = rateLimit({
   },
 });
 
-/** Unauthenticated callback: static HTML on 429. */
-const callbackRateLimiter = rateLimit({
-  windowMs: WINDOW_MS,
-  limit: 30,
-  standardHeaders: true,
-  legacyHeaders: false,
-  handler: (_request, response) => {
-    sendCallbackPage(response, "RATE_LIMITED");
-  },
-});
+/** Unauthenticated callback: static HTML on 429 (one limiter per provider). */
+function makeCallbackRateLimiter(provider: CallbackProvider) {
+  return rateLimit({
+    windowMs: WINDOW_MS,
+    limit: 30,
+    standardHeaders: true,
+    legacyHeaders: false,
+    handler: (_request, response) => {
+      sendCallbackPage(response, "RATE_LIMITED", provider);
+    },
+  });
+}
+const callbackRateLimiter = makeCallbackRateLimiter("QUICKBOOKS");
+const xeroCallbackRateLimiter = makeCallbackRateLimiter("XERO");
 
 // ---- static callback pages -------------------------------------------------
 
-type PageKey =
-  "OK" | QboCallbackFailure | "BAD_REQUEST" | "RATE_LIMITED" | "INTERNAL";
+type CallbackProvider = "QUICKBOOKS" | "XERO";
 
-const PAGES: Record<
-  PageKey,
-  { status: number; title: string; message: string }
-> = {
-  OK: {
-    status: 200,
-    title: "QuickBooks is connected",
-    message: "You can close this page and go back to Aera.",
-  },
-  STATE_INVALID: {
-    status: 400,
-    title: "This link has expired",
-    message: "Go back to Aera and start connecting QuickBooks again.",
-  },
-  CODE_REJECTED: {
-    status: 400,
-    title: "This link has expired",
-    message: "Go back to Aera and start connecting QuickBooks again.",
-  },
-  BAD_REQUEST: {
-    status: 400,
-    title: "QuickBooks was not connected",
-    message: "The connection was not completed. Go back to Aera and try again.",
-  },
-  NOT_OWNER: {
-    status: 403,
-    title: "Only the owner can connect QuickBooks",
-    message: "Sign in to Aera as the owner of the company and try again.",
-  },
-  PROVIDER_UNAVAILABLE: {
-    status: 502,
-    title: "QuickBooks is not responding",
-    message: "Nothing was changed. Wait a minute, then try connecting again.",
-  },
-  NOT_CONFIGURED: {
-    status: 503,
-    title: "QuickBooks is not available yet",
-    message:
-      "Connecting QuickBooks is not set up on this server. Contact support.",
-  },
-  RATE_LIMITED: {
-    status: 429,
-    title: "Too many attempts",
-    message: "Wait a few minutes, then try connecting again.",
-  },
-  INTERNAL: {
-    status: 500,
-    title: "Something went wrong",
-    message: "Nothing was changed. Go back to Aera and try again.",
-  },
+type PageKey =
+  | "OK"
+  | QboCallbackFailure
+  | XeroCallbackFailure
+  | "BAD_REQUEST"
+  | "RATE_LIMITED"
+  | "INTERNAL";
+
+type Page = { status: number; title: string; message: string };
+
+// `label` is one of two fixed constants, never request data.
+function buildPages(label: string): Record<PageKey, Page> {
+  return {
+    OK: {
+      status: 200,
+      title: `${label} is connected`,
+      message: "You can close this page and go back to Aera.",
+    },
+    STATE_INVALID: {
+      status: 400,
+      title: "This link has expired",
+      message: `Go back to Aera and start connecting ${label} again.`,
+    },
+    CODE_REJECTED: {
+      status: 400,
+      title: "This link has expired",
+      message: `Go back to Aera and start connecting ${label} again.`,
+    },
+    BAD_REQUEST: {
+      status: 400,
+      title: `${label} was not connected`,
+      message:
+        "The connection was not completed. Go back to Aera and try again.",
+    },
+    NO_ORGANISATION: {
+      status: 400,
+      title: `No ${label} organisation was connected`,
+      message: `Go back to Aera, start connecting ${label} again and tick the organisation you want to use.`,
+    },
+    NOT_OWNER: {
+      status: 403,
+      title: `Only the owner can connect ${label}`,
+      message: "Sign in to Aera as the owner of the company and try again.",
+    },
+    PROVIDER_UNAVAILABLE: {
+      status: 502,
+      title: `${label} is not responding`,
+      message: "Nothing was changed. Wait a minute, then try connecting again.",
+    },
+    NOT_CONFIGURED: {
+      status: 503,
+      title: `${label} is not available yet`,
+      message: `Connecting ${label} is not set up on this server. Contact support.`,
+    },
+    RATE_LIMITED: {
+      status: 429,
+      title: "Too many attempts",
+      message: "Wait a few minutes, then try connecting again.",
+    },
+    INTERNAL: {
+      status: 500,
+      title: "Something went wrong",
+      message: "Nothing was changed. Go back to Aera and try again.",
+    },
+  };
+}
+
+const PAGES: Record<CallbackProvider, Record<PageKey, Page>> = {
+  QUICKBOOKS: buildPages("QuickBooks"),
+  XERO: buildPages("Xero"),
 };
 
 function renderPage(page: { title: string; message: string }): string {
@@ -143,8 +176,12 @@ function renderPage(page: { title: string; message: string }): string {
 </html>`;
 }
 
-function sendCallbackPage(response: Response, key: PageKey): void {
-  const page = PAGES[key];
+function sendCallbackPage(
+  response: Response,
+  key: PageKey,
+  provider: CallbackProvider = "QUICKBOOKS",
+): void {
+  const page = PAGES[provider][key];
   response
     .status(page.status)
     .set({
@@ -190,6 +227,32 @@ router.post(
   requireRole("OWNER"),
   async (request, response) => {
     const connection = await disconnectQbo(request.auth!.companyId);
+    response.status(200).json({ data: connection });
+  },
+);
+
+// ---- Xero connection (1.11a) ----------------------------------------------
+
+router.post(
+  "/xero/connect",
+  accountingRateLimiter,
+  requireAuth,
+  requireRole("OWNER"),
+  (request, response) => {
+    const { companyId, userId } = request.auth!;
+    // Throws XeroNotConfiguredError (503) when XERO_* is missing.
+    const authorizeUrl = buildXeroAuthorizeUrl({ companyId, userId });
+    response.status(200).json({ data: { authorizeUrl } });
+  },
+);
+
+router.post(
+  "/xero/disconnect",
+  accountingRateLimiter,
+  requireAuth,
+  requireRole("OWNER"),
+  async (request, response) => {
+    const connection = await disconnectXero(request.auth!.companyId);
     response.status(200).json({ data: connection });
   },
 );
@@ -298,6 +361,38 @@ router.get(
         "QuickBooks callback failed unexpectedly",
       );
       sendCallbackPage(response, "INTERNAL");
+    }
+  },
+);
+
+// Xero sends `code` and `state` (plus `scope` / `session_state`, ignored) —
+// or `error` + `state` when the user declines, which fails this schema and
+// renders the generic "not connected" page. No tenant value is accepted from
+// the query: the tenant comes from Xero's /connections response.
+const xeroCallbackQuerySchema = z.object({
+  code: z.string().min(1).max(2048),
+  state: z.string().min(1).max(1024),
+});
+
+router.get(
+  "/xero/callback",
+  xeroCallbackRateLimiter,
+  async (request, response) => {
+    try {
+      const query = xeroCallbackQuerySchema.safeParse(request.query);
+      if (!query.success) {
+        sendCallbackPage(response, "BAD_REQUEST", "XERO");
+        return;
+      }
+      const outcome = await completeXeroConnection(query.data);
+      sendCallbackPage(response, outcome.ok ? "OK" : outcome.reason, "XERO");
+    } catch (error) {
+      // Log the error kind only: never the query string, code, state or tokens.
+      logger.error(
+        { errorName: error instanceof Error ? error.name : "unknown" },
+        "Xero callback failed unexpectedly",
+      );
+      sendCallbackPage(response, "INTERNAL", "XERO");
     }
   },
 );

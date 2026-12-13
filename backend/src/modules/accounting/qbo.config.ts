@@ -49,10 +49,10 @@ const API_BASE_URLS: Record<QboEnvironment, string> = {
 
 /** The accounting integration cannot run on this server (503). */
 export class AccountingNotConfiguredError extends AppError {
-  constructor() {
+  constructor(providerLabel = "QuickBooks") {
     super(
       "ACCOUNTING_NOT_CONFIGURED",
-      "QuickBooks connections are not available on this server right now",
+      `${providerLabel} connections are not available on this server right now`,
       503,
     );
     this.name = "AccountingNotConfiguredError";

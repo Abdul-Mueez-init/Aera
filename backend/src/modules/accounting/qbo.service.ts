@@ -61,10 +61,10 @@ const RECONNECT_MESSAGE =
 
 /** The stored tokens are dead; the owner must run the connect flow again. */
 export class AccountingReconnectRequiredError extends AppError {
-  constructor() {
+  constructor(providerLabel = "QuickBooks") {
     super(
       "ACCOUNTING_RECONNECT_REQUIRED",
-      "QuickBooks must be reconnected before it can sync",
+      `${providerLabel} must be reconnected before it can sync`,
       409,
     );
     this.name = "AccountingReconnectRequiredError";
@@ -73,10 +73,10 @@ export class AccountingReconnectRequiredError extends AppError {
 
 /** Another refresh/disconnect kept changing the connection under us. */
 export class AccountingTokenRefreshConflictError extends AppError {
-  constructor() {
+  constructor(providerLabel = "QuickBooks") {
     super(
       "ACCOUNTING_TOKEN_REFRESH_CONFLICT",
-      "The QuickBooks connection changed while refreshing; try again",
+      `The ${providerLabel} connection changed while refreshing; try again`,
       409,
     );
     this.name = "AccountingTokenRefreshConflictError";
@@ -99,10 +99,13 @@ function now(deps: QboDeps): Date {
  * are operator configuration errors (503), never a verdict on the stored
  * token, and anything unexpected is rethrown untouched.
  */
-function rethrowUnlessUndecryptable(error: unknown): void {
+export function rethrowUnlessUndecryptable(
+  error: unknown,
+  providerLabel = "QuickBooks",
+): void {
   if (!(error instanceof TokenCipherError)) throw error;
   if (error.code === "KEY_MISSING" || error.code === "KEY_INVALID") {
-    throw new AccountingNotConfiguredError();
+    throw new AccountingNotConfiguredError(providerLabel);
   }
   if (error.code === "FORMAT_INVALID" || error.code === "DECRYPT_FAILED") {
     return;
@@ -115,7 +118,7 @@ function rethrowUnlessUndecryptable(error: unknown): void {
 // ---------------------------------------------------------------------------
 
 // Explicit allow-list: the token columns are never even read.
-const SAFE_CONNECTION_SELECT = {
+export const SAFE_CONNECTION_SELECT = {
   id: true,
   provider: true,
   status: true,
