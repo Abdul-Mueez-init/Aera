@@ -5,6 +5,11 @@
  *   GET  /connections                 OWNER only (tenant from the access token)
  *   POST /quickbooks/connect          OWNER only
  *   POST /quickbooks/disconnect       OWNER only
+ *   POST /sync                        OWNER only; manual sync of the company's
+ *                                     own connection (1.10c)
+ *   GET  /sync-runs                   OWNER only; the company's runs
+ *   GET  /sync-runs/:id               OWNER only; one run + its error rows;
+ *                                     another company's run answers 404
  *   GET  /quickbooks/callback         no Aera credentials — it is Intuit's
  *                                     browser redirect. Authority comes from
  *                                     the signed state AND a fresh check that
@@ -19,6 +24,11 @@ import rateLimit from "express-rate-limit";
 import { z } from "zod";
 import { requireAuth, requireRole } from "../../common/auth/auth.middleware.js";
 import { logger } from "../../common/logger.js";
+import {
+  getSyncRun,
+  listSyncRuns,
+  triggerManualSync,
+} from "./accounting-sync.service.js";
 import {
   buildQboAuthorizeUrl,
   completeQboConnection,
@@ -181,6 +191,85 @@ router.post(
   async (request, response) => {
     const connection = await disconnectQbo(request.auth!.companyId);
     response.status(200).json({ data: connection });
+  },
+);
+
+// ---- manual sync + run history (1.10c) ---------------------------------------
+
+// Strict: a body that names a connection, company or anything else is refused,
+// so the connection can only ever be the caller's own, found by provider.
+const syncBodySchema = z
+  .object({ provider: z.enum(["QUICKBOOKS_ONLINE", "XERO"]) })
+  .strict();
+
+const syncRunListSchema = z.object({
+  page: z.coerce.number().int().positive().default(1),
+  pageSize: z.coerce.number().int().positive().max(100).default(20),
+});
+
+const syncRunParamsSchema = z.object({ id: z.string().uuid() });
+
+function sendValidationError(response: Response, error: z.ZodError): void {
+  response.status(422).json({
+    error: {
+      code: "VALIDATION_FAILED",
+      message: error.issues.map((issue) => issue.message).join(", "),
+    },
+  });
+}
+
+router.post(
+  "/sync",
+  accountingRateLimiter,
+  requireAuth,
+  requireRole("OWNER"),
+  async (request, response) => {
+    const body = syncBodySchema.safeParse(request.body);
+    if (!body.success) {
+      sendValidationError(response, body.error);
+      return;
+    }
+    const run = await triggerManualSync(
+      request.auth!.companyId,
+      body.data.provider,
+    );
+    response.status(200).json({ data: run });
+  },
+);
+
+router.get(
+  "/sync-runs",
+  accountingRateLimiter,
+  requireAuth,
+  requireRole("OWNER"),
+  async (request, response) => {
+    const query = syncRunListSchema.safeParse(request.query);
+    if (!query.success) {
+      sendValidationError(response, query.error);
+      return;
+    }
+    const runs = await listSyncRuns(
+      request.auth!.companyId,
+      query.data.page,
+      query.data.pageSize,
+    );
+    response.status(200).json({ data: runs });
+  },
+);
+
+router.get(
+  "/sync-runs/:id",
+  accountingRateLimiter,
+  requireAuth,
+  requireRole("OWNER"),
+  async (request, response) => {
+    const params = syncRunParamsSchema.safeParse(request.params);
+    if (!params.success) {
+      sendValidationError(response, params.error);
+      return;
+    }
+    const run = await getSyncRun(request.auth!.companyId, params.data.id);
+    response.status(200).json({ data: run });
   },
 );
 

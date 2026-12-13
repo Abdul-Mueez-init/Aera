@@ -1,6 +1,7 @@
 import { buildApp } from "./app.js";
 import { env } from "./config/env.js";
 import { logger } from "./common/logger.js";
+import { registerAccountingProviders } from "./modules/accounting/accounting.bootstrap.js";
 import { startInvoiceReminderScheduler } from "./modules/invoices/invoice-reminder.service.js";
 import { startPortalSweepScheduler } from "./modules/portal/portal-sweep.service.js";
 import { startPaymentOperationScheduler } from "./modules/payments/payment-operation.service.js";
@@ -12,6 +13,10 @@ import { startNotificationOutboxScheduler } from "./modules/notifications/notifi
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
 const app = buildApp();
+
+// Wires accounting provider clients into the sync engine's registry. Here, not
+// in buildApp(), so tests can register fakes (see accounting.bootstrap.ts).
+registerAccountingProviders();
 
 let stopInvoiceReminders: (() => void) | undefined;
 let stopPortalSweep: (() => void) | undefined;

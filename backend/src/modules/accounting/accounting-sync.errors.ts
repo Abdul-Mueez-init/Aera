@@ -33,7 +33,12 @@ export class AccountingConnectionNotConnectedError extends AppError {
   }
 }
 
-/** Another run for the same connection is still RUNNING. */
+/**
+ * Another run for the same connection is still RUNNING. `runningRunId` is also
+ * sent to the client as `data.runningRunId` (AppError's structured payload), so
+ * a caller can poll that run instead of parsing the message. Safe to expose:
+ * the run belongs to the caller's own connection.
+ */
 export class AccountingSyncRunInProgressError extends AppError {
   constructor(
     connectionId: string,
@@ -43,8 +48,34 @@ export class AccountingSyncRunInProgressError extends AppError {
       "ACCOUNTING_SYNC_RUN_IN_PROGRESS",
       `Accounting connection ${connectionId} already has a sync run in progress (${runningRunId})`,
       409,
+      { runningRunId },
     );
     this.name = "AccountingSyncRunInProgressError";
+  }
+}
+
+/**
+ * The company has no connection for the requested provider (the manual-sync
+ * route looks a connection up by company + provider; the caller never supplies
+ * a connection ID). Same code as AccountingConnectionNotFoundError, which is
+ * the by-ID variant used inside the engine.
+ */
+export class AccountingProviderConnectionNotFoundError extends AppError {
+  constructor() {
+    super(
+      "ACCOUNTING_CONNECTION_NOT_FOUND",
+      "No accounting connection exists for this provider. Connect it first.",
+      404,
+    );
+    this.name = "AccountingProviderConnectionNotFoundError";
+  }
+}
+
+/** The run does not exist in the caller's company (or never existed). */
+export class AccountingSyncRunNotFoundError extends AppError {
+  constructor() {
+    super("ACCOUNTING_SYNC_RUN_NOT_FOUND", "Sync run was not found", 404);
+    this.name = "AccountingSyncRunNotFoundError";
   }
 }
 
