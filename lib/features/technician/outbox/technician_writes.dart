@@ -170,6 +170,6 @@ class TechnicianWrites {
   }
 
   void _drainIfWaiting() {
-    if (_outbox.state.pendingCount > 0) unawaited(_outbox.drain());
+    if (_outbox.pendingCount > 0) unawaited(_outbox.drain());
   }
 }

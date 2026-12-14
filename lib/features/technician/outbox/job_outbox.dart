@@ -176,6 +176,9 @@ class JobOutbox extends StateNotifier<OutboxState> {
   /// Completes once the saved queue has been read from disk.
   late final Future<void> ready;
 
+  /// How many writes are waiting to send, for callers outside the notifier.
+  int get pendingCount => state.pendingCount;
+
   Future<void> _writeChain = Future.value();
   Future<void>? _drainFuture;
   bool _rerun = false;

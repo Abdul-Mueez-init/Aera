@@ -187,27 +187,30 @@ class _CompleteJobScreenState extends ConsumerState<CompleteJobScreen> {
                   color: AeraColors.surfaceSubtle,
                   borderRadius: AeraRadii.borderMd,
                 ),
-                child: CheckboxListTile(
-                  value: _autoInvoice,
-                  onChanged: (val) =>
-                      setState(() => _autoInvoice = val ?? false),
-                  title: Text(
-                    'Generate invoice draft immediately',
-                    style: AeraTypography.bodyMedium.copyWith(
-                      fontWeight: FontWeight.w600,
+                child: Material(
+                  color: Colors.transparent,
+                  child: CheckboxListTile(
+                    value: _autoInvoice,
+                    onChanged: (val) =>
+                        setState(() => _autoInvoice = val ?? false),
+                    title: Text(
+                      'Generate invoice draft immediately',
+                      style: AeraTypography.bodyMedium.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
-                  subtitle: Text(
-                    'Creates a draft invoice from approved quote or logged parts',
-                    style: AeraTypography.bodySm.copyWith(
-                      color: AeraColors.inkSoft,
+                    subtitle: Text(
+                      'Creates a draft invoice from approved quote or logged parts',
+                      style: AeraTypography.bodySm.copyWith(
+                        color: AeraColors.inkSoft,
+                      ),
                     ),
-                  ),
-                  activeColor: AeraColors.accent,
-                  controlAffinity: ListTileControlAffinity.leading,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
+                    activeColor: AeraColors.accent,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
                   ),
                 ),
               ),

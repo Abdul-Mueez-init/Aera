@@ -89,6 +89,7 @@ Job _job() => Job.fromJson({
   'status': 'IN_PROGRESS',
   'type': 'REPAIR',
   'customer': {'id': 'c-1', 'firstName': 'Jim', 'lastName': 'Halpert'},
+  'serviceAddress': {'id': 'addr-1'},
 });
 
 OutboxItem _item(
@@ -153,8 +154,13 @@ Future<void> _addNote(WidgetTester tester) async {
   await tester.tap(find.text('Add Note'));
   await tester.pumpAndSettle();
   await tester.enterText(find.byType(TextField), 'Replaced the filter');
+  // Let the dialog rebuild so Save enables (it listens to the controller).
+  await tester.pump();
   await tester.tap(find.text('Save'));
-  await tester.pumpAndSettle();
+  // Bounded pumps, not pumpAndSettle: settle advances fake time past the
+  // SnackBar's display duration and dismisses the message under test.
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 500));
 }
 
 void main() {
@@ -301,7 +307,8 @@ void main() {
     Future<void> submitSummary(WidgetTester tester) async {
       await tester.enterText(find.byType(TextField), 'Replaced capacitor');
       await tester.tap(find.text('Mark Job Complete'));
-      await tester.pumpAndSettle();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
     }
 
     testWidgets('offline: saved, back at home, nothing reloaded',
