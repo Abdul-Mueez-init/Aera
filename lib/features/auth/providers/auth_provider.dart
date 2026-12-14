@@ -5,6 +5,9 @@ import '../../../core/config/app_config.dart';
 import '../../../core/network/api_client.dart';
 import '../../jobs/providers/jobs_provider.dart';
 import '../../technician/providers/technician_provider.dart';
+import '../../technician/cache/read_cache_store.dart';
+import '../../technician/cache/technician_read_cache.dart';
+import '../../technician/providers/technician_read_providers.dart' show readCacheStoreProvider;
 import '../../customers/providers/customers_provider.dart';
 import '../../invoices/providers/invoices_provider.dart';
 import '../../quotes/providers/quotes_provider.dart';
@@ -185,12 +188,33 @@ class AuthNotifier extends StateNotifier<AsyncValue<AuthSession?>> {
     _ref.invalidate(pickerCustomersSearchProvider);
   }
 
+  /// Signs out and deletes this account's saved technician reads (customer
+  /// names, phones and addresses) from the phone: the privacy gate for the
+  /// read cache. Only an explicit sign-out clears it; an expired session does
+  /// not (see [handleSessionExpired]), so the same person signing back in
+  /// keeps their offline copies.
   Future<void> logout() async {
-    await _repo.logout();
-    await _clearSentryUser();
-    state = const AsyncValue.data(null);
+    // Built directly from the session ids, not via
+    // technicianReadCacheProvider: that provider watches this notifier, so
+    // reading it here is a Riverpod circular dependency.
+    final session = state.valueOrNull;
+    final cache = session == null
+        ? null
+        : TechnicianReadCache(
+            store: _ref.read(readCacheStoreProvider),
+            scope: '${session.user.id}_${session.company.id}',
+          );
+    try {
+      await _repo.logout();
+      await _clearSentryUser();
+      state = const AsyncValue.data(null);
 
-    _resetSessionScopedState();
+      _resetSessionScopedState();
+    } finally {
+      // Whatever went wrong above, the saved copies must not outlive the
+      // sign-out. Never throws.
+      await cache?.clearAll();
+    }
   }
 
   Future<void> refreshServerIdentity() async {

@@ -8,12 +8,16 @@ import 'package:aera/features/auth/data/session_store.dart';
 import 'package:aera/features/auth/providers/auth_provider.dart';
 import 'package:aera/features/onboarding/data/onboarding_repository.dart';
 import 'package:aera/features/onboarding/providers/onboarding_wizard_provider.dart';
+import 'package:aera/features/technician/cache/technician_read_cache.dart';
+import 'package:aera/features/technician/providers/technician_read_providers.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+import '../technician/cache/memory_read_cache_store.dart';
 
 /// In-memory stand-in for the secure storage, so these tests never touch a
 /// platform plugin.
@@ -348,12 +352,17 @@ void main() {
   });
 
   group('AuthNotifier', () {
-    ProviderContainer containerFor(MockClient mock) {
+    ProviderContainer containerFor(
+      MockClient mock, {
+      MemoryReadCacheStore? cacheStore,
+    }) {
       final client = ApiClient(baseUrl: 'http://test.local', client: mock);
       final container = ProviderContainer(
         overrides: [
           apiClientProvider.overrideWithValue(client),
           sessionStoreProvider.overrideWithValue(store),
+          if (cacheStore != null)
+            readCacheStoreProvider.overrideWithValue(cacheStore),
         ],
       );
       addTearDown(container.dispose);
@@ -476,6 +485,103 @@ void main() {
       expect(state.isLoading, isFalse);
       expect(state.value, isNull);
       expect(await _readStoredSession(), isNull);
+    });
+
+    // Task 1.13c-2b — the privacy gate for the technician read cache.
+    group('technician read cache', () {
+      const jobKey = CacheKey.jobDetail('job-1');
+      // Same scope the app builds: '<userId>_<companyId>' of the session.
+      TechnicianReadCache cacheFor(
+        MemoryReadCacheStore cacheStore,
+        String scope,
+      ) => TechnicianReadCache(store: cacheStore, scope: scope);
+
+      Future<(ProviderContainer, MemoryReadCacheStore)> signedIn({
+        required MockClient mock,
+      }) async {
+        _seedSession();
+        final cacheStore = MemoryReadCacheStore();
+        // This account's saved copies, and another account's on the same
+        // phone.
+        await cacheFor(
+          cacheStore,
+          'user-1_company-1',
+        ).save(jobKey, {'who': 'signed-in user'});
+        await cacheFor(
+          cacheStore,
+          'user-2_company-1',
+        ).save(jobKey, {'who': 'other account'});
+        final container = containerFor(mock, cacheStore: cacheStore);
+        await settled(container);
+        expect(container.read(authNotifierProvider).value, isNotNull);
+        return (container, cacheStore);
+      }
+
+      test('logout deletes the signed-out account\'s saved reads, and only '
+          'theirs', () async {
+        final (container, cacheStore) = await signedIn(
+          mock: MockClient((request) async {
+            if (request.url.path == '/api/v1/auth/me') return _me();
+            if (request.url.path == '/api/v1/auth/logout') {
+              return http.Response('', 204);
+            }
+            return _error(500, 'UNEXPECTED');
+          }),
+        );
+
+        await container.read(authNotifierProvider.notifier).logout();
+
+        expect(
+          cacheStore.data.keys.where((k) => k.contains('.user-1_company-1.')),
+          isEmpty,
+        );
+        final other = await cacheFor(
+          cacheStore,
+          'user-2_company-1',
+        ).load(jobKey);
+        expect(other!.data, {'who': 'other account'});
+      });
+
+      test('logout deletes them even when the server cannot be reached', () async {
+        final (container, cacheStore) = await signedIn(
+          mock: MockClient((request) async {
+            if (request.url.path == '/api/v1/auth/me') return _me();
+            throw http.ClientException('offline');
+          }),
+        );
+
+        await container.read(authNotifierProvider.notifier).logout();
+
+        expect(container.read(authNotifierProvider).value, isNull);
+        expect(
+          cacheStore.data.keys.where((k) => k.contains('.user-1_company-1.')),
+          isEmpty,
+        );
+      });
+
+      test('an expired session keeps the saved reads', () async {
+        final (container, cacheStore) = await signedIn(
+          mock: MockClient((request) async {
+            if (request.url.path == '/api/v1/auth/me') return _me();
+            return _error(401, 'AUTH_SESSION_EXPIRED');
+          }),
+        );
+
+        await expectLater(
+          container.read(apiClientProvider).get('/api/v1/jobs'),
+          throwsA(isA<ApiException>()),
+        );
+
+        expect(
+          container.read(authNotifierProvider).error,
+          isA<SessionExpiredException>(),
+        );
+        final mine = await cacheFor(
+          cacheStore,
+          'user-1_company-1',
+        ).load(jobKey);
+        expect(mine!.data, {'who': 'signed-in user'});
+      });
     });
   });
 
