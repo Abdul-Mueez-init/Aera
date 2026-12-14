@@ -15,6 +15,7 @@ import '../../core/widgets/aera_status_chip.dart';
 import '../jobs/providers/jobs_provider.dart';
 import 'data/location_tracker.dart';
 import 'providers/technician_provider.dart';
+import 'providers/technician_read_providers.dart';
 import 'widgets/handshake_code_sheet.dart';
 import 'widgets/pending_updates_banner.dart';
 
@@ -54,6 +55,7 @@ class _EnRouteScreenState extends ConsumerState<EnRouteScreen> {
 
   void _refreshEverywhere() {
     ref.invalidate(jobDetailProvider(widget.jobId));
+    ref.invalidate(technicianJobProvider(widget.jobId));
     ref.invalidate(jobsListProvider);
     ref.invalidate(technicianTodayProvider);
   }
@@ -87,8 +89,10 @@ class _EnRouteScreenState extends ConsumerState<EnRouteScreen> {
   }
 
   Future<void> _openMaps() async {
-    final jobAsync = ref.read(jobDetailProvider(widget.jobId));
-    final job = jobAsync.value;
+    final job = ref
+        .read(technicianJobProvider(widget.jobId))
+        .valueOrNull
+        ?.value;
     if (job == null) return;
 
     final address = job.serviceAddress;
@@ -104,8 +108,10 @@ class _EnRouteScreenState extends ConsumerState<EnRouteScreen> {
   }
 
   Future<void> _callCustomer() async {
-    final jobAsync = ref.read(jobDetailProvider(widget.jobId));
-    final job = jobAsync.value;
+    final job = ref
+        .read(technicianJobProvider(widget.jobId))
+        .valueOrNull
+        ?.value;
     if (job == null || job.customer.phone == null) return;
 
     final phoneUrl = 'tel:${job.customer.phone}';
@@ -123,7 +129,8 @@ class _EnRouteScreenState extends ConsumerState<EnRouteScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final jobAsync = ref.watch(jobDetailProvider(widget.jobId));
+    final jobRead = ref.watch(technicianJobProvider(widget.jobId));
+    final jobAsync = jobRead.whenData((read) => read.value);
 
     return Scaffold(
       backgroundColor: AeraColors.canvas,
@@ -163,6 +170,8 @@ class _EnRouteScreenState extends ConsumerState<EnRouteScreen> {
                     vertical: 12,
                   ),
                   children: [
+                    // Task 1.13c-2b: says when the job is a saved copy.
+                    StaleDataBanner(reads: [jobRead.valueOrNull]),
                     PendingUpdatesBanner(jobId: widget.jobId),
                     // Navigation header card
                     AeraCard(

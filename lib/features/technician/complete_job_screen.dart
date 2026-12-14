@@ -14,6 +14,8 @@ import '../jobs/data/jobs_repository.dart';
 import 'outbox/job_outbox.dart';
 import 'outbox/technician_writes.dart';
 import 'providers/technician_provider.dart';
+import 'providers/technician_read_providers.dart';
+import 'widgets/pending_updates_banner.dart' show StaleDataBanner;
 
 class CompleteJobScreen extends ConsumerStatefulWidget {
   const CompleteJobScreen({super.key, required this.jobId});
@@ -38,6 +40,7 @@ class _CompleteJobScreenState extends ConsumerState<CompleteJobScreen> {
 
   void _refreshJobs() {
     ref.invalidate(jobDetailProvider(widget.jobId));
+    ref.invalidate(technicianJobProvider(widget.jobId));
     ref.invalidate(jobsListProvider);
     ref.invalidate(technicianTodayProvider);
   }
@@ -76,7 +79,7 @@ class _CompleteJobScreenState extends ConsumerState<CompleteJobScreen> {
           .completeJob(
             jobId: widget.jobId,
             jobLabel: outboxJobLabel(
-              ref.read(jobDetailProvider(widget.jobId)).value,
+              ref.read(technicianJobProvider(widget.jobId)).valueOrNull?.value,
             ),
             summary: summary,
             autoInvoice: _autoInvoice,
@@ -108,7 +111,8 @@ class _CompleteJobScreenState extends ConsumerState<CompleteJobScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final jobAsync = ref.watch(jobDetailProvider(widget.jobId));
+    final jobRead = ref.watch(technicianJobProvider(widget.jobId));
+    final jobAsync = jobRead.whenData((read) => read.value);
 
     return Scaffold(
       backgroundColor: AeraColors.canvas,
@@ -124,6 +128,8 @@ class _CompleteJobScreenState extends ConsumerState<CompleteJobScreen> {
           data: (Job job) => ListView(
             padding: const EdgeInsets.all(16),
             children: [
+              // Task 1.13c-2b: says when the job is a saved copy.
+              StaleDataBanner(reads: [jobRead.valueOrNull]),
               AeraCard(
                 padding: const EdgeInsets.all(16),
                 child: Column(

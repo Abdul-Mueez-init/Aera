@@ -10,11 +10,13 @@ import '../../core/widgets/aera_app_bar.dart';
 import '../../core/widgets/aera_button.dart';
 import '../../core/widgets/aera_card.dart';
 import '../../core/widgets/aera_status_chip.dart';
+import '../equipment/providers/equipment_provider.dart';
 import '../equipment/widgets/job_equipment_section.dart';
 import '../jobs/providers/jobs_provider.dart';
 import 'outbox/job_outbox.dart';
 import 'outbox/technician_writes.dart';
 import 'providers/technician_provider.dart';
+import 'providers/technician_read_providers.dart';
 import 'widgets/pending_updates_banner.dart';
 
 class JobBriefScreen extends ConsumerStatefulWidget {
@@ -31,6 +33,7 @@ class _JobBriefScreenState extends ConsumerState<JobBriefScreen> {
 
   void _refreshEverywhere() {
     ref.invalidate(jobDetailProvider(widget.jobId));
+    ref.invalidate(technicianJobProvider(widget.jobId));
     ref.invalidate(jobsListProvider);
     ref.invalidate(technicianTodayProvider);
   }
@@ -54,7 +57,7 @@ class _JobBriefScreenState extends ConsumerState<JobBriefScreen> {
           .transitionStatus(
             jobId: widget.jobId,
             jobLabel: outboxJobLabel(
-              ref.read(jobDetailProvider(widget.jobId)).value,
+              ref.read(technicianJobProvider(widget.jobId)).valueOrNull?.value,
             ),
             status: 'EN_ROUTE',
           );
@@ -88,8 +91,10 @@ class _JobBriefScreenState extends ConsumerState<JobBriefScreen> {
   }
 
   Future<void> _openMaps() async {
-    final jobAsync = ref.read(jobDetailProvider(widget.jobId));
-    final job = jobAsync.value;
+    final job = ref
+        .read(technicianJobProvider(widget.jobId))
+        .valueOrNull
+        ?.value;
     if (job == null) return;
 
     final address = job.serviceAddress;
@@ -106,7 +111,8 @@ class _JobBriefScreenState extends ConsumerState<JobBriefScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final jobAsync = ref.watch(jobDetailProvider(widget.jobId));
+    final jobRead = ref.watch(technicianJobProvider(widget.jobId));
+    final jobAsync = jobRead.whenData((read) => read.value);
 
     return Scaffold(
       backgroundColor: AeraColors.canvas,
@@ -125,6 +131,13 @@ class _JobBriefScreenState extends ConsumerState<JobBriefScreen> {
           data: (job) => ListView(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             children: [
+              // Task 1.13c-2b: says when any of this is a saved copy.
+              StaleDataBanner(
+                reads: [
+                  jobRead.valueOrNull,
+                  ref.watch(jobEquipmentProvider(widget.jobId)).valueOrNull,
+                ],
+              ),
               PendingUpdatesBanner(jobId: widget.jobId),
               // Job header card
               AeraCard(

@@ -19,6 +19,7 @@ import 'outbox/outbox_photos.dart';
 import 'outbox/technician_writes.dart';
 import 'providers/technician_provider.dart';
 import 'providers/technician_read_providers.dart';
+import 'widgets/pending_updates_banner.dart' show StaleDataBanner;
 
 enum _EvidenceKind { before, after, other }
 
@@ -173,6 +174,13 @@ class _JobEvidenceScreenState extends ConsumerState<JobEvidenceScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            // Task 1.13c-2b: says when the job behind this screen is a saved
+            // copy. A failed job read draws nothing here.
+            StaleDataBanner(
+              reads: [
+                ref.watch(technicianJobProvider(widget.jobId)).valueOrNull,
+              ],
+            ),
             AeraCard(
               padding: const EdgeInsets.all(16),
               child: Column(
