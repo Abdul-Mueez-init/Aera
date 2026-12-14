@@ -15,8 +15,10 @@ import '../../core/widgets/text_prompt_dialog.dart';
 import '../equipment/widgets/job_equipment_section.dart';
 import '../jobs/data/jobs_repository.dart';
 import '../jobs/providers/jobs_provider.dart';
-import 'data/technician_repository.dart';
+import 'outbox/job_outbox.dart';
+import 'outbox/technician_writes.dart';
 import 'providers/technician_provider.dart';
+import 'widgets/pending_updates_banner.dart';
 
 class WorkInProgressScreen extends ConsumerStatefulWidget {
   const WorkInProgressScreen({super.key, required this.jobId});
@@ -41,21 +43,52 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
 
   void _showError(Object error) {
     if (!mounted) return;
-    final message = error is ApiException
-        ? error.message
-        : 'Something went wrong. Please try again.';
+    _showMessage(
+      writeErrorMessage(
+        error,
+        fallback: 'Something went wrong. Please try again.',
+      ),
+    );
+  }
+
+  void _showMessage(String message) {
+    if (!mounted) return;
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
+  String _jobLabel() =>
+      outboxJobLabel(ref.read(jobDetailProvider(widget.jobId)).value);
+
+  /// What the screen does once a write has been through the outbox. A write
+  /// that was only queued must NOT refresh the job: offline, the refresh would
+  /// fail and replace the whole screen with an error.
+  void _afterWrite(OutboxSubmitResult result, {String? sentMessage}) {
+    switch (result) {
+      case OutboxSent():
+        _refreshEverywhere();
+        if (sentMessage != null) _showMessage(sentMessage);
+      case OutboxQueued():
+        _showMessage(kSavedOnPhoneMessage);
+      case OutboxFailed():
+        // Earlier waiting writes did get through on the way, so refresh.
+        _refreshEverywhere();
+        _showMessage(kFailedUpdateMessage);
+    }
+  }
+
   Future<void> _transition(String status) async {
     setState(() => _busy = true);
     try {
-      await ref
-          .read(jobsRepositoryProvider)
-          .transitionStatus(widget.jobId, status);
-      _refreshEverywhere();
+      final result = await ref
+          .read(technicianWritesProvider)
+          .transitionStatus(
+            jobId: widget.jobId,
+            jobLabel: _jobLabel(),
+            status: status,
+          );
+      _afterWrite(result);
     } catch (e) {
       _showError(e);
     } finally {
@@ -75,15 +108,10 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
 
     setState(() => _busy = true);
     try {
-      await ref
-          .read(technicianRepositoryProvider)
-          .addNote(widget.jobId, body: note);
-      _refreshEverywhere();
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Note added')));
-      }
+      final result = await ref
+          .read(technicianWritesProvider)
+          .addNote(jobId: widget.jobId, jobLabel: _jobLabel(), body: note);
+      _afterWrite(result, sentMessage: 'Note added');
     } catch (e) {
       _showError(e);
     } finally {
@@ -171,21 +199,17 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
 
     setState(() => _busy = true);
     try {
-      await ref
-          .read(technicianRepositoryProvider)
+      final result = await ref
+          .read(technicianWritesProvider)
           .addPart(
-            widget.jobId,
+            jobId: widget.jobId,
+            jobLabel: _jobLabel(),
             name: name,
             quantity: quantity,
             unitPriceMinor: (unitPrice * 100).round(),
             currency: 'USD',
           );
-      _refreshEverywhere();
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Part logged')));
-      }
+      _afterWrite(result, sentMessage: 'Part logged');
     } catch (e) {
       _showError(e);
     } finally {
@@ -280,21 +304,17 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
 
     setState(() => _busy = true);
     try {
-      await ref
-          .read(jobsRepositoryProvider)
+      final result = await ref
+          .read(technicianWritesProvider)
           .addFinding(
-            widget.jobId,
+            jobId: widget.jobId,
+            jobLabel: _jobLabel(),
             summary: summary,
             recommendedWork: workController.text,
             estimatedLaborMinutes: minutes,
             customerVisible: customerVisible,
           );
-      _refreshEverywhere();
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Finding added')));
-      }
+      _afterWrite(result, sentMessage: 'Finding added');
     } catch (e) {
       _showError(e);
     } finally {
@@ -440,6 +460,8 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
           data: (job) => ListView(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             children: [
+              // Task 1.13b2: writes saved on the phone / that could not be sent.
+              PendingUpdatesBanner(jobId: widget.jobId),
               AeraCard(
                 padding: const EdgeInsets.all(16),
                 child: Column(

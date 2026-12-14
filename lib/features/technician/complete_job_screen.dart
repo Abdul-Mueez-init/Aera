@@ -11,6 +11,8 @@ import '../../core/widgets/aera_card.dart';
 import '../../core/widgets/aera_text_field.dart';
 import '../jobs/providers/jobs_provider.dart';
 import '../jobs/data/jobs_repository.dart';
+import 'outbox/job_outbox.dart';
+import 'outbox/technician_writes.dart';
 import 'providers/technician_provider.dart';
 
 class CompleteJobScreen extends ConsumerStatefulWidget {
@@ -34,6 +36,28 @@ class _CompleteJobScreenState extends ConsumerState<CompleteJobScreen> {
     super.dispose();
   }
 
+  void _refreshJobs() {
+    ref.invalidate(jobDetailProvider(widget.jobId));
+    ref.invalidate(jobsListProvider);
+    ref.invalidate(technicianTodayProvider);
+  }
+
+  void _leaveForHome(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+    // Pop the Evidence/Work/Complete stack back to Technician Home.
+    // Note: context.pop() returns void in go_router ^14.x, so it can't
+    // be used as a loop condition — check canPop() before each pop.
+    while (context.canPop()) {
+      context.pop();
+    }
+    if (context.mounted) {
+      context.go('/technician-home');
+    }
+  }
+
   Future<void> _submit() async {
     final summary = _summaryController.text.trim();
     if (summary.isEmpty) {
@@ -47,32 +71,35 @@ class _CompleteJobScreenState extends ConsumerState<CompleteJobScreen> {
     });
 
     try {
-      await ref
-          .read(jobsRepositoryProvider)
-          .completeJob(widget.jobId, summary, autoInvoice: _autoInvoice);
-      ref.invalidate(jobDetailProvider(widget.jobId));
-      ref.invalidate(jobsListProvider);
-      ref.invalidate(technicianTodayProvider);
-
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Job marked as completed')),
-        );
-        // Pop the Evidence/Work/Complete stack back to Technician Home.
-        // Note: context.pop() returns void in go_router ^14.x, so it can't
-        // be used as a loop condition — check canPop() before each pop.
-        while (context.canPop()) {
-          context.pop();
-        }
-        if (context.mounted) {
-          context.go('/technician-home');
-        }
+      final result = await ref
+          .read(technicianWritesProvider)
+          .completeJob(
+            jobId: widget.jobId,
+            jobLabel: outboxJobLabel(
+              ref.read(jobDetailProvider(widget.jobId)).value,
+            ),
+            summary: summary,
+            autoInvoice: _autoInvoice,
+          );
+      switch (result) {
+        case OutboxSent():
+          _refreshJobs();
+          _leaveForHome('Job marked as completed');
+        case OutboxQueued():
+          // Saved only: refreshing now would fail offline and break the
+          // screen the technician is leaving. The queue sends it later.
+          _leaveForHome(kSavedOnPhoneMessage);
+        case OutboxFailed():
+          // Earlier waiting writes for this job did get through on the way.
+          _refreshJobs();
+          setState(() => _error = kFailedUpdateMessage);
       }
     } catch (e) {
       setState(() {
-        _error = e is ApiException
-            ? e.message
-            : 'Could not complete job. Please try again.';
+        _error = writeErrorMessage(
+          e,
+          fallback: 'Could not complete job. Please try again.',
+        );
       });
     } finally {
       if (mounted) setState(() => _submitting = false);

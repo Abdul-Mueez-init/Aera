@@ -9,6 +9,7 @@ import 'core/router/app_router.dart';
 import 'core/config/app_config.dart';
 import 'core/network/sentry_scrub.dart';
 import 'features/portal/portal_launch_fragment.dart';
+import 'features/technician/outbox/outbox_sync.dart';
 
 Future<void> main() async {
   // Must run before anything touches the router / URL: portal links carry
@@ -79,6 +80,9 @@ class AeraApp extends ConsumerWidget {
       debugShowCheckedModeBanner: false,
       theme: AeraTheme.lightTheme,
       routerConfig: router,
+      // Task 1.13b2: retries waiting technician writes (start, resume, timer).
+      builder: (context, child) =>
+          OutboxSync(child: child ?? const SizedBox.shrink()),
     );
   }
 }
