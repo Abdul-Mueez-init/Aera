@@ -120,7 +120,8 @@ void main() {
     test('note', () {
       return expectSameRequest(
         kind: 'note',
-        online: (jobs, tech, _) => tech.addNote('job-1', body: '  Filter changed '),
+        online: (jobs, tech, _) =>
+            tech.addNote('job-1', body: '  Filter changed '),
         queued: () => writes.addNote(
           jobId: 'job-1',
           jobLabel: '#101',
@@ -188,7 +189,8 @@ void main() {
     test('status change', () {
       return expectSameRequest(
         kind: 'status',
-        online: (jobs, tech, _) => jobs.transitionStatus('job-1', 'WAITING_PARTS'),
+        online: (jobs, tech, _) =>
+            jobs.transitionStatus('job-1', 'WAITING_PARTS'),
         queued: () => writes.transitionStatus(
           jobId: 'job-1',
           jobLabel: '#101',
@@ -324,10 +326,7 @@ void main() {
       );
       expect(outbox.state.pending[5].summary, 'On the way');
       expect(outbox.state.pending[6].summary, 'Unit: Carrier 24ACC');
-      expect(
-        outbox.state.pending[6].path,
-        '/api/v1/jobs/job-1/equipment',
-      );
+      expect(outbox.state.pending[6].path, '/api/v1/jobs/job-1/equipment');
     });
 
     test('a direct send that finishes also sends what is waiting', () async {
@@ -348,26 +347,28 @@ void main() {
       expect(outbox.state.items, isEmpty);
     });
 
-    test('a server answer on the first attempt also sends what is waiting',
-        () async {
-      server.fail = _offline;
-      await writes.addNote(jobId: 'job-2', jobLabel: '#102', body: 'waiting');
+    test(
+      'a server answer on the first attempt also sends what is waiting',
+      () async {
+        server.fail = _offline;
+        await writes.addNote(jobId: 'job-2', jobLabel: '#102', body: 'waiting');
 
-      server.fail = (i) => i.jobId == 'job-1'
-          ? const ApiException(
-              statusCode: 422,
-              code: 'VALIDATION_FAILED',
-              message: 'bad',
-            )
-          : null;
-      await expectLater(
-        writes.addNote(jobId: 'job-1', jobLabel: '#101', body: 'bad'),
-        throwsA(isA<ApiException>()),
-      );
-      await outbox.drain();
+        server.fail = (i) => i.jobId == 'job-1'
+            ? const ApiException(
+                statusCode: 422,
+                code: 'VALIDATION_FAILED',
+                message: 'bad',
+              )
+            : null;
+        await expectLater(
+          writes.addNote(jobId: 'job-1', jobLabel: '#101', body: 'bad'),
+          throwsA(isA<ApiException>()),
+        );
+        await outbox.drain();
 
-      expect([for (final i in server.accepted) i.jobId], ['job-2']);
-    });
+        expect([for (final i in server.accepted) i.jobId], ['job-2']);
+      },
+    );
 
     test('a write that only queued does not trigger another send', () async {
       server.fail = _offline;
@@ -395,17 +396,23 @@ void main() {
       );
     });
 
-    test('a server answer keeps its own text; anything else uses the fallback',
-        () {
-      expect(
-        writeErrorMessage(
-          const ApiException(statusCode: 422, code: 'X', message: 'Server says'),
-          fallback: 'f',
-        ),
-        'Server says',
-      );
-      expect(writeErrorMessage(StateError('x'), fallback: 'f'), 'f');
-    });
+    test(
+      'a server answer keeps its own text; anything else uses the fallback',
+      () {
+        expect(
+          writeErrorMessage(
+            const ApiException(
+              statusCode: 422,
+              code: 'X',
+              message: 'Server says',
+            ),
+            fallback: 'f',
+          ),
+          'Server says',
+        );
+        expect(writeErrorMessage(StateError('x'), fallback: 'f'), 'f');
+      },
+    );
 
     test('banner wording', () {
       expect(kFailedUpdateMessage, "This update couldn't be sent.");

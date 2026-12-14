@@ -13,12 +13,12 @@ import '../../../core/theme/aera_typography.dart';
 import '../../../core/widgets/aera_button.dart';
 import '../../../core/widgets/aera_text_field.dart';
 import '../../customers/data/customers_repository.dart';
-import '../../jobs/providers/jobs_provider.dart';
 import '../../technician/data/technician_repository.dart';
 import '../../technician/outbox/job_outbox.dart';
 import '../../technician/outbox/outbox_item.dart';
 import '../../technician/outbox/outbox_photos.dart';
 import '../../technician/outbox/technician_writes.dart';
+import '../../technician/providers/technician_read_providers.dart';
 import '../data/equipment_repository.dart';
 import '../providers/equipment_provider.dart';
 
@@ -112,8 +112,9 @@ class _AddEquipmentSheetState extends ConsumerState<AddEquipmentSheet> {
   /// [TechnicianWrites.addEquipment].
   String? _queuedPhotoKey;
 
-  String get _jobLabel =>
-      outboxJobLabel(ref.read(jobDetailProvider(widget.jobId)).value);
+  String get _jobLabel => outboxJobLabel(
+    ref.read(technicianJobProvider(widget.jobId)).valueOrNull?.value,
+  );
 
   bool _busy = false;
   String? _error;
@@ -178,7 +179,7 @@ class _AddEquipmentSheetState extends ConsumerState<AddEquipmentSheet> {
       // Task 1.13b3b: through the outbox, like the evidence screen. Online
       // the photo confirms right away and its storage key comes back; with
       // no signal it is saved on the phone and the unit save queues behind
-      // it. Deliberately NOT invalidating jobDetailProvider here: that
+      // it. Deliberately NOT invalidating the job provider here: that
       // would put the whole job screen into its loading state underneath
       // this open sheet. The nameplate photo is kind OTHER, so it does not
       // affect the before/after photo rules.

@@ -11,6 +11,7 @@ import 'package:aera/features/technician/outbox/outbox_item.dart';
 import 'package:aera/features/technician/outbox/outbox_photos.dart';
 import 'package:aera/features/technician/outbox/outbox_store.dart';
 import 'package:aera/features/technician/outbox/technician_writes.dart';
+import 'package:aera/features/technician/providers/technician_read_providers.dart';
 import 'package:aera/features/technician/work_in_progress_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -49,22 +50,23 @@ class _FakeJobsRepository extends JobsRepository {
   _FakeJobsRepository(this.job)
     : super(ApiClient(baseUrl: 'http://test.local'));
 
-  final Job job;
+  final Map<String, dynamic> job;
   int getJobCalls = 0;
   Object changeRequestError = const SocketException('offline');
 
+  // Overriding the raw reads covers the parsed ones too: they call these.
   @override
-  Future<Job> getJob(String jobId) async {
+  Future<Object?> getJobJson(String jobId) async {
     getJobCalls++;
     return job;
   }
 
   @override
-  Future<List<JobFinding>> listFindings(String jobId) async => const [];
+  Future<Object?> listFindingsJson(String jobId) async => const <dynamic>[];
 
   @override
-  Future<List<JobChangeRequest>> listChangeRequests(String jobId) async =>
-      const [];
+  Future<Object?> listChangeRequestsJson(String jobId) async =>
+      const <dynamic>[];
 
   @override
   Future<JobChangeRequest> createChangeRequest(
@@ -80,10 +82,12 @@ class _NoEquipmentRepository extends EquipmentRepository {
   _NoEquipmentRepository() : super(ApiClient(baseUrl: 'http://test.local'));
 
   @override
-  Future<List<Equipment>> listForJob(String jobId) async => const [];
+  Future<Object?> listForJobJson(String jobId) async => const {
+    'items': <dynamic>[],
+  };
 }
 
-Job _job() => Job.fromJson({
+Map<String, dynamic> _jobJson() => {
   'id': 'job-1',
   'jobNumber': 101,
   'serviceType': 'AC repair',
@@ -92,7 +96,7 @@ Job _job() => Job.fromJson({
   'type': 'REPAIR',
   'customer': {'id': 'c-1', 'firstName': 'Jim', 'lastName': 'Halpert'},
   'serviceAddress': {'id': 'addr-1'},
-});
+};
 
 OutboxItem _item(
   String key, {
@@ -120,10 +124,12 @@ class _Env {
 
   final store = _MemoryStore();
   final server = _FakeServer();
-  final repo = _FakeJobsRepository(_job());
+  final repo = _FakeJobsRepository(_jobJson());
 
   List<Override> get overrides => [
     jobsRepositoryProvider.overrideWithValue(repo),
+    // These tests are about writes, so nothing is cached.
+    technicianReadCacheProvider.overrideWithValue(null),
     equipmentRepositoryProvider.overrideWithValue(_NoEquipmentRepository()),
     jobOutboxProvider.overrideWith(
       (ref) => JobOutbox(store: store, scope: _scope, send: server.call),
@@ -167,8 +173,9 @@ Future<void> _addNote(WidgetTester tester) async {
 
 void main() {
   group('work screen: writes', () {
-    testWidgets('offline note: saved message, queued, job NOT reloaded',
-        (tester) async {
+    testWidgets('offline note: saved message, queued, job NOT reloaded', (
+      tester,
+    ) async {
       final env = _Env();
       await _pumpWork(tester, env);
       final reloadsBefore = env.repo.getJobCalls;
@@ -184,8 +191,9 @@ void main() {
       expect(find.text('Add Note'), findsOneWidget);
     });
 
-    testWidgets('online note: sent, confirmed, job reloaded as before',
-        (tester) async {
+    testWidgets('online note: sent, confirmed, job reloaded as before', (
+      tester,
+    ) async {
       final env = _Env();
       env.server.online = true;
       await _pumpWork(tester, env);
@@ -199,8 +207,9 @@ void main() {
       expect(env.repo.getJobCalls, greaterThan(reloadsBefore));
     });
 
-    testWidgets('change request offline: needs a connection, never queued',
-        (tester) async {
+    testWidgets('change request offline: needs a connection, never queued', (
+      tester,
+    ) async {
       final env = _Env();
       await _pumpWork(tester, env);
 
@@ -240,8 +249,9 @@ void main() {
       expect(find.text('Discard'), findsNothing);
     });
 
-    testWidgets('failed and expired items say so and can be discarded',
-        (tester) async {
+    testWidgets('failed and expired items say so and can be discarded', (
+      tester,
+    ) async {
       final env = _Env(
         seeded: [
           _item(
@@ -280,8 +290,9 @@ void main() {
   });
 
   group('work screen: photo banner', () {
-    testWidgets('a photo whose copy is gone says so and can be discarded',
-        (tester) async {
+    testWidgets('a photo whose copy is gone says so and can be discarded', (
+      tester,
+    ) async {
       final env = _Env(
         seeded: [
           _item(
@@ -332,8 +343,9 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
     }
 
-    testWidgets('offline: saved, back at home, nothing reloaded',
-        (tester) async {
+    testWidgets('offline: saved, back at home, nothing reloaded', (
+      tester,
+    ) async {
       final env = _Env();
       await pumpComplete(tester, env);
       final reloadsBefore = env.repo.getJobCalls;
@@ -345,7 +357,10 @@ void main() {
       expect(env.repo.getJobCalls, reloadsBefore);
       final queued = env.store.data[_scope]!.single;
       expect(queued.path, '/api/v1/jobs/job-1/complete');
-      expect(queued.body, {'summary': 'Replaced capacitor', 'autoInvoice': false});
+      expect(queued.body, {
+        'summary': 'Replaced capacitor',
+        'autoInvoice': false,
+      });
     });
 
     testWidgets('online: completed message and back at home', (tester) async {

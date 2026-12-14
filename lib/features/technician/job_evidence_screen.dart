@@ -18,6 +18,7 @@ import 'outbox/outbox_item.dart';
 import 'outbox/outbox_photos.dart';
 import 'outbox/technician_writes.dart';
 import 'providers/technician_provider.dart';
+import 'providers/technician_read_providers.dart';
 
 enum _EvidenceKind { before, after, other }
 
@@ -105,7 +106,7 @@ class _JobEvidenceScreenState extends ConsumerState<JobEvidenceScreen> {
           .addPhoto(
             jobId: widget.jobId,
             jobLabel: outboxJobLabel(
-              ref.read(jobDetailProvider(widget.jobId)).value,
+              ref.read(technicianJobProvider(widget.jobId)).valueOrNull?.value,
             ),
             sourcePath: file.path,
             mimeType: mimeType,
@@ -117,6 +118,7 @@ class _JobEvidenceScreenState extends ConsumerState<JobEvidenceScreen> {
       switch (result) {
         case OutboxSent():
           ref.invalidate(jobDetailProvider(widget.jobId));
+          ref.invalidate(technicianJobProvider(widget.jobId));
           ref.invalidate(technicianTodayProvider);
           _photoDone('Photo uploaded');
         case OutboxQueued():
@@ -125,6 +127,7 @@ class _JobEvidenceScreenState extends ConsumerState<JobEvidenceScreen> {
         case OutboxFailed(:final item):
           // Earlier waiting writes for this job did get through on the way.
           ref.invalidate(jobDetailProvider(widget.jobId));
+          ref.invalidate(technicianJobProvider(widget.jobId));
           ref.invalidate(technicianTodayProvider);
           if (mounted) {
             setState(() {

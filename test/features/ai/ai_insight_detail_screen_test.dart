@@ -43,13 +43,11 @@ void main() {
         AiMessage(
           id: 'm-2',
           role: 'ASSISTANT',
-          content: 'Attention required: JOB-000042 is past scheduled start time.',
+          content:
+              'Attention required: JOB-000042 is past scheduled start time.',
           createdAt: DateTime(2026, 10, 15, 10, 1),
           toolCalls: [
-            const AiToolCallSummary(
-              name: 'get_jobs_at_risk',
-              input: {},
-            ),
+            const AiToolCallSummary(name: 'get_jobs_at_risk', input: {}),
           ],
         ),
       ],
@@ -73,7 +71,10 @@ void main() {
 
     expect(find.text('Dispatch risk review'), findsOneWidget);
     expect(find.text('What jobs are stalled?'), findsOneWidget);
-    expect(find.text('Attention required: JOB-000042 is past scheduled start time.'), findsOneWidget);
+    expect(
+      find.text('Attention required: JOB-000042 is past scheduled start time.'),
+      findsOneWidget,
+    );
     expect(find.text('Checked: Jobs at risk'), findsOneWidget);
     expect(find.text('View JOB-000042'), findsOneWidget);
     expect(find.text('Continue Conversation'), findsOneWidget);

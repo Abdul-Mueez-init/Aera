@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/theme/aera_colors.dart';
 import '../../../core/theme/aera_radii.dart';
 import '../../../core/theme/aera_typography.dart';
+import '../cache/cached_read.dart';
 import '../outbox/job_outbox.dart';
 import '../outbox/job_outbox_provider.dart';
 import '../outbox/outbox_item.dart';
@@ -59,7 +60,8 @@ class PendingUpdatesBanner extends ConsumerWidget {
           detail: item.summary.isEmpty
               ? null
               : '${item.summary} · ${item.jobLabel}',
-          onDiscard: () => ref.read(jobOutboxProvider.notifier).discard(item.key),
+          onDiscard: () =>
+              ref.read(jobOutboxProvider.notifier).discard(item.key),
         ),
       );
     }
@@ -69,6 +71,40 @@ class PendingUpdatesBanner extends ConsumerWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: boxes,
+      ),
+    );
+  }
+}
+
+/// Task 1.13c-2a — says that what is on screen is a saved copy. Draws nothing
+/// when every read in [reads] is live (or not loaded yet). With several saved
+/// copies it describes the oldest one, the most cautious wording.
+class StaleDataBanner extends StatelessWidget {
+  const StaleDataBanner({super.key, required this.reads});
+
+  final List<CachedRead<Object?>?> reads;
+
+  @override
+  Widget build(BuildContext context) {
+    StaleReason? reason;
+    DateTime? savedAt;
+    for (final read in reads) {
+      final readSavedAt = read?.savedAt;
+      if (readSavedAt == null) continue;
+      if (savedAt == null || readSavedAt.isBefore(savedAt)) {
+        reason = read?.staleReason;
+        savedAt = readSavedAt;
+      }
+    }
+    if (reason == null || savedAt == null) return const SizedBox.shrink();
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: _BannerBox(
+        background: AeraColors.warningSoft,
+        icon: Icons.cloud_off_outlined,
+        iconColor: AeraColors.warning,
+        message: staleBannerText(reason, savedAt: savedAt, now: DateTime.now()),
       ),
     );
   }
@@ -113,8 +149,7 @@ class _BannerBox extends StatelessWidget {
                     color: AeraColors.ink,
                   ),
                 ),
-                if (detail != null)
-                  Text(detail!, style: AeraTypography.label),
+                if (detail != null) Text(detail!, style: AeraTypography.label),
               ],
             ),
           ),

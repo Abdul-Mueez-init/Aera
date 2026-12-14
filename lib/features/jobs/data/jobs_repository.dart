@@ -742,10 +742,13 @@ class JobsRepository {
     );
   }
 
-  Future<Job> getJob(String jobId) async {
-    final res = await _client.get('/api/v1/jobs/$jobId');
-    return Job.fromJson(res as Map<String, dynamic>);
-  }
+  Future<Job> getJob(String jobId) async => parseJob(await getJobJson(jobId));
+
+  /// The server's answer as sent, for the technician read cache.
+  Future<Object?> getJobJson(String jobId) async =>
+      _client.get('/api/v1/jobs/$jobId');
+
+  static Job parseJob(Object? raw) => Job.fromJson(raw as Map<String, dynamic>);
 
   Future<Job> createJob(CreateJobInput input) async {
     final res = await _client.post('/api/v1/jobs', body: input.toJson());
@@ -889,12 +892,15 @@ class JobsRepository {
   /// Phase 6.3 — field findings. Diagnostic jobs cannot be completed
   /// without at least one finding (backend enforces with
   /// JOB_FINDING_REQUIRED).
-  Future<List<JobFinding>> listFindings(String jobId) async {
-    final res = await _client.get('/api/v1/jobs/$jobId/findings');
-    return (res as List<dynamic>)
-        .map((f) => JobFinding.fromJson(f as Map<String, dynamic>))
-        .toList();
-  }
+  Future<List<JobFinding>> listFindings(String jobId) async =>
+      parseFindings(await listFindingsJson(jobId));
+
+  Future<Object?> listFindingsJson(String jobId) async =>
+      _client.get('/api/v1/jobs/$jobId/findings');
+
+  static List<JobFinding> parseFindings(Object? raw) => (raw as List<dynamic>)
+      .map((f) => JobFinding.fromJson(f as Map<String, dynamic>))
+      .toList();
 
   Future<JobFinding> addFinding(
     String jobId, {
@@ -918,12 +924,16 @@ class JobsRepository {
 
   /// Phase 6.5 — technician change requests. `estimatedPriceMinor` is in
   /// minor units (cents); the backend validates currency and ownership.
-  Future<List<JobChangeRequest>> listChangeRequests(String jobId) async {
-    final res = await _client.get('/api/v1/jobs/$jobId/change-requests');
-    return (res as List<dynamic>)
-        .map((cr) => JobChangeRequest.fromJson(cr as Map<String, dynamic>))
-        .toList();
-  }
+  Future<List<JobChangeRequest>> listChangeRequests(String jobId) async =>
+      parseChangeRequests(await listChangeRequestsJson(jobId));
+
+  Future<Object?> listChangeRequestsJson(String jobId) async =>
+      _client.get('/api/v1/jobs/$jobId/change-requests');
+
+  static List<JobChangeRequest> parseChangeRequests(Object? raw) =>
+      (raw as List<dynamic>)
+          .map((cr) => JobChangeRequest.fromJson(cr as Map<String, dynamic>))
+          .toList();
 
   Future<JobChangeRequest> createChangeRequest(
     String jobId, {

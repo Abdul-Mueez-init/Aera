@@ -13,9 +13,7 @@ void main() {
           overrides: [
             invoicesListProvider.overrideWith((ref) async => <Invoice>[]),
           ],
-          child: const MaterialApp(
-            home: InvoicesScreen(),
-          ),
+          child: const MaterialApp(home: InvoicesScreen()),
         ),
       );
 
@@ -25,7 +23,9 @@ void main() {
       expect(find.text('No invoices yet'), findsOneWidget);
     });
 
-    testWidgets('renders invoice item with invoiceNumber and balanceDue', (tester) async {
+    testWidgets('renders invoice item with invoiceNumber and balanceDue', (
+      tester,
+    ) async {
       final dummyInvoice = Invoice(
         id: 'inv-1',
         customerId: 'cust-1',
@@ -55,9 +55,7 @@ void main() {
           overrides: [
             invoicesListProvider.overrideWith((ref) async => [dummyInvoice]),
           ],
-          child: const MaterialApp(
-            home: InvoicesScreen(),
-          ),
+          child: const MaterialApp(home: InvoicesScreen()),
         ),
       );
 

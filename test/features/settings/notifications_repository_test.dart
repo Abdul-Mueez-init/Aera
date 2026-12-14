@@ -7,39 +7,42 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 void main() {
-  test('lists notifications through the shared client: /api/v1 path + bearer token',
-      () async {
-    late http.Request seen;
-    final mock = MockClient((request) async {
-      seen = request;
-      return http.Response(
-        jsonEncode({
-          'data': {
-            'items': [],
-            'meta': {
-              'page': 1,
-              'pageSize': 20,
-              'total': 0,
-              'pageCount': 0,
-              'unreadCount': 0,
+  test(
+    'lists notifications through the shared client: /api/v1 path + bearer token',
+    () async {
+      late http.Request seen;
+      final mock = MockClient((request) async {
+        seen = request;
+        return http.Response(
+          jsonEncode({
+            'data': {
+              'items': [],
+              'meta': {
+                'page': 1,
+                'pageSize': 20,
+                'total': 0,
+                'pageCount': 0,
+                'unreadCount': 0,
+              },
             },
-          },
-        }),
-        200,
-        headers: {'content-type': 'application/json'},
-      );
-    });
-    final client = ApiClient(baseUrl: 'http://test.local', client: mock)
-      ..setAccessToken('token-123');
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final client = ApiClient(baseUrl: 'http://test.local', client: mock)
+        ..setAccessToken('token-123');
 
-    final result = await NotificationsRepository(apiClient: client)
-        .listNotifications();
+      final result = await NotificationsRepository(
+        apiClient: client,
+      ).listNotifications();
 
-    expect(seen.url.path, '/api/v1/notifications');
-    expect(seen.headers['Authorization'], 'Bearer token-123');
-    expect(result.items, isEmpty);
-    expect(result.meta.unreadCount, 0);
-  });
+      expect(seen.url.path, '/api/v1/notifications');
+      expect(seen.headers['Authorization'], 'Bearer token-123');
+      expect(result.items, isEmpty);
+      expect(result.meta.unreadCount, 0);
+    },
+  );
 
   test('marks a notification read on the /api/v1 path', () async {
     late http.Request seen;

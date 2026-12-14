@@ -46,24 +46,24 @@ const _company = {
 };
 
 Map<String, Object?> _storedSession({String role = 'OWNER'}) => {
-      'accessToken': 'old-access',
-      'refreshToken': 'old-refresh',
-      'role': role,
-      'user': _user,
-      'company': _company,
-    };
+  'accessToken': 'old-access',
+  'refreshToken': 'old-refresh',
+  'role': role,
+  'user': _user,
+  'company': _company,
+};
 
 http.Response _json(int status, Object body) => http.Response(
-      jsonEncode(body),
-      status,
-      headers: {'content-type': 'application/json; charset=utf-8'},
-    );
+  jsonEncode(body),
+  status,
+  headers: {'content-type': 'application/json; charset=utf-8'},
+);
 
 http.Response _ok(Object data) => _json(200, {'data': data});
 
 http.Response _error(int status, String code) => _json(status, {
-      'error': {'code': code, 'message': code},
-    });
+  'error': {'code': code, 'message': code},
+});
 
 http.Response _me({String role = 'OWNER'}) =>
     _ok({'user': _user, 'company': _company, 'role': role});
@@ -95,7 +95,8 @@ void main() {
         'name': 'Test HVAC Co',
         'slug': 'test-hvac-co',
         'onboardingComplete': false,
-        'onboardingStep': 3, // Old field from session JSON - should be tolerated
+        'onboardingStep':
+            3, // Old field from session JSON - should be tolerated
       });
 
       expect(company.onboardingComplete, isFalse);
@@ -111,42 +112,42 @@ void main() {
   group('AuthRepository.restoreSession', () {
     test(
       'returns null without any network call when nothing is saved',
-        () async {
-      var calls = 0;
-      final mock = MockClient((request) async {
-        calls++;
-        return _error(500, 'SHOULD_NOT_BE_CALLED');
-      });
-      final built = _build(mock);
+      () async {
+        var calls = 0;
+        final mock = MockClient((request) async {
+          calls++;
+          return _error(500, 'SHOULD_NOT_BE_CALLED');
+        });
+        final built = _build(mock);
 
-      expect(await built.repo.restoreSession(), isNull);
-      expect(calls, 0);
+        expect(await built.repo.restoreSession(), isNull);
+        expect(calls, 0);
       },
     );
 
     test(
       'keeps the session and takes the current role from /auth/me',
-        () async {
-      _seedSession(_storedSession(role: 'TECHNICIAN'));
-      final mock = MockClient((request) async {
-        if (request.url.path == '/api/v1/auth/me' &&
-            request.headers['Authorization'] == 'Bearer old-access') {
-          return _me(role: 'DISPATCHER');
-        }
-        return _error(500, 'UNEXPECTED');
-      });
-      final built = _build(mock);
+      () async {
+        _seedSession(_storedSession(role: 'TECHNICIAN'));
+        final mock = MockClient((request) async {
+          if (request.url.path == '/api/v1/auth/me' &&
+              request.headers['Authorization'] == 'Bearer old-access') {
+            return _me(role: 'DISPATCHER');
+          }
+          return _error(500, 'UNEXPECTED');
+        });
+        final built = _build(mock);
 
-      final session = await built.repo.restoreSession();
+        final session = await built.repo.restoreSession();
 
-      expect(session, isNotNull);
-      expect(session!.role, 'DISPATCHER');
-      expect(session.accessToken, 'old-access');
-      expect(built.client.accessToken, 'old-access');
+        expect(session, isNotNull);
+        expect(session!.role, 'DISPATCHER');
+        expect(session.accessToken, 'old-access');
+        expect(built.client.accessToken, 'old-access');
 
-      final stored = await _readStoredSession();
-      expect(stored?['role'], 'DISPATCHER');
-      expect(stored?['refreshToken'], 'old-refresh');
+        final stored = await _readStoredSession();
+        expect(stored?['role'], 'DISPATCHER');
+        expect(stored?['refreshToken'], 'old-refresh');
       },
     );
 
@@ -180,76 +181,76 @@ void main() {
 
     test(
       'a rejected refresh clears the session and reports it expired',
-        () async {
-      _seedSession();
-      // Both /auth/me and /auth/refresh answer 401.
-      final mock = MockClient((request) async {
-        return _error(401, 'AUTH_SESSION_EXPIRED');
-      });
-      final built = _build(mock);
+      () async {
+        _seedSession();
+        // Both /auth/me and /auth/refresh answer 401.
+        final mock = MockClient((request) async {
+          return _error(401, 'AUTH_SESSION_EXPIRED');
+        });
+        final built = _build(mock);
 
-      await expectLater(
-        built.repo.restoreSession(),
-        throwsA(isA<SessionExpiredException>()),
-      );
+        await expectLater(
+          built.repo.restoreSession(),
+          throwsA(isA<SessionExpiredException>()),
+        );
 
-      expect(await _readStoredSession(), isNull);
-      expect(built.client.accessToken, isNull);
+        expect(await _readStoredSession(), isNull);
+        expect(built.client.accessToken, isNull);
       },
     );
 
     test(
       '403 from /auth/me (suspended or removed member) is expired',
-        () async {
-      _seedSession();
-      final mock = MockClient((request) async {
-        return _error(403, 'AUTH_MEMBERSHIP_SUSPENDED');
-      });
-      final built = _build(mock);
+      () async {
+        _seedSession();
+        final mock = MockClient((request) async {
+          return _error(403, 'AUTH_MEMBERSHIP_SUSPENDED');
+        });
+        final built = _build(mock);
 
-      await expectLater(
-        built.repo.restoreSession(),
-        throwsA(isA<SessionExpiredException>()),
-      );
+        await expectLater(
+          built.repo.restoreSession(),
+          throwsA(isA<SessionExpiredException>()),
+        );
 
-      expect(await _readStoredSession(), isNull);
-      expect(built.client.accessToken, isNull);
+        expect(await _readStoredSession(), isNull);
+        expect(built.client.accessToken, isNull);
       },
     );
 
     test(
       'rotated tokens are stored and returned after a successful refresh',
-        () async {
-      _seedSession();
-      final mock = MockClient((request) async {
-        final path = request.url.path;
-        final auth = request.headers['Authorization'];
-        if (path == '/api/v1/auth/me' && auth == 'Bearer new-access') {
-          return _me();
-        }
-        if (path == '/api/v1/auth/refresh') {
-          final body = jsonDecode(request.body) as Map<String, dynamic>;
-          if (body['refreshToken'] == 'old-refresh') {
-            return _ok({
-              'accessToken': 'new-access',
-              'refreshToken': 'new-refresh',
-            });
+      () async {
+        _seedSession();
+        final mock = MockClient((request) async {
+          final path = request.url.path;
+          final auth = request.headers['Authorization'];
+          if (path == '/api/v1/auth/me' && auth == 'Bearer new-access') {
+            return _me();
           }
-        }
-        return _error(401, 'AUTH_SESSION_EXPIRED');
-      });
-      final built = _build(mock);
+          if (path == '/api/v1/auth/refresh') {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            if (body['refreshToken'] == 'old-refresh') {
+              return _ok({
+                'accessToken': 'new-access',
+                'refreshToken': 'new-refresh',
+              });
+            }
+          }
+          return _error(401, 'AUTH_SESSION_EXPIRED');
+        });
+        final built = _build(mock);
 
-      final session = await built.repo.restoreSession();
+        final session = await built.repo.restoreSession();
 
-      expect(session, isNotNull);
-      expect(session!.accessToken, 'new-access');
-      expect(session.refreshToken, 'new-refresh');
-      expect(built.client.accessToken, 'new-access');
+        expect(session, isNotNull);
+        expect(session!.accessToken, 'new-access');
+        expect(session.refreshToken, 'new-refresh');
+        expect(built.client.accessToken, 'new-access');
 
-      final stored = await _readStoredSession();
-      expect(stored?['accessToken'], 'new-access');
-      expect(stored?['refreshToken'], 'new-refresh');
+        final stored = await _readStoredSession();
+        expect(stored?['accessToken'], 'new-access');
+        expect(stored?['refreshToken'], 'new-refresh');
       },
     );
   });
@@ -279,29 +280,29 @@ void main() {
 
     test(
       'never writes a session back after the user signed out mid-refresh',
-        () async {
-      _seedSession();
-      final gate = Completer<void>();
-      final mock = MockClient((request) async {
-        if (request.url.path == '/api/v1/auth/refresh') {
-          await gate.future;
-          return _ok({
-            'accessToken': 'new-access',
-            'refreshToken': 'new-refresh',
-          });
-        }
-        return _error(500, 'UNEXPECTED');
-      });
-      final built = _build(mock);
+      () async {
+        _seedSession();
+        final gate = Completer<void>();
+        final mock = MockClient((request) async {
+          if (request.url.path == '/api/v1/auth/refresh') {
+            await gate.future;
+            return _ok({
+              'accessToken': 'new-access',
+              'refreshToken': 'new-refresh',
+            });
+          }
+          return _error(500, 'UNEXPECTED');
+        });
+        final built = _build(mock);
 
-      final refreshing = built.repo.refreshAccessToken();
-      await Future<void>.delayed(const Duration(milliseconds: 20));
-      await built.repo.clearLocalSession();
-      gate.complete();
+        final refreshing = built.repo.refreshAccessToken();
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+        await built.repo.clearLocalSession();
+        gate.complete();
 
-      expect(await refreshing, isNull);
-      expect(await _readStoredSession(), isNull);
-      expect(built.client.accessToken, isNull);
+        expect(await refreshing, isNull);
+        expect(await _readStoredSession(), isNull);
+        expect(built.client.accessToken, isNull);
       },
     );
   });
@@ -309,25 +310,25 @@ void main() {
   group('AuthRepository.logout', () {
     test(
       'revokes the refresh token on the server and clears local state',
-        () async {
-      _seedSession();
-      String? revokedToken;
-      final mock = MockClient((request) async {
-        if (request.url.path == '/api/v1/auth/logout') {
-          final body = jsonDecode(request.body) as Map<String, dynamic>;
-          revokedToken = body['refreshToken'] as String?;
-          return http.Response('', 204);
-        }
-        return _error(500, 'UNEXPECTED');
-      });
-      final built = _build(mock);
-      built.client.setAccessToken('old-access');
+      () async {
+        _seedSession();
+        String? revokedToken;
+        final mock = MockClient((request) async {
+          if (request.url.path == '/api/v1/auth/logout') {
+            final body = jsonDecode(request.body) as Map<String, dynamic>;
+            revokedToken = body['refreshToken'] as String?;
+            return http.Response('', 204);
+          }
+          return _error(500, 'UNEXPECTED');
+        });
+        final built = _build(mock);
+        built.client.setAccessToken('old-access');
 
-      await built.repo.logout();
+        await built.repo.logout();
 
-      expect(revokedToken, 'old-refresh');
-      expect(await _readStoredSession(), isNull);
-      expect(built.client.accessToken, isNull);
+        expect(revokedToken, 'old-refresh');
+        expect(await _readStoredSession(), isNull);
+        expect(built.client.accessToken, isNull);
       },
     );
 
@@ -380,77 +381,77 @@ void main() {
 
     test(
       'a saved session the server rejects at startup is "expired"',
-        () async {
-      _seedSession();
-      final container = containerFor(
-        MockClient((request) async => _error(401, 'AUTH_SESSION_EXPIRED')),
-      );
+      () async {
+        _seedSession();
+        final container = containerFor(
+          MockClient((request) async => _error(401, 'AUTH_SESSION_EXPIRED')),
+        );
 
-      await settled(container);
+        await settled(container);
 
-      final state = container.read(authNotifierProvider);
-      expect(state.hasError, isTrue);
-      expect(state.error, isA<SessionExpiredException>());
-      expect(state.valueOrNull, isNull);
-      expect(await _readStoredSession(), isNull);
+        final state = container.read(authNotifierProvider);
+        expect(state.hasError, isTrue);
+        expect(state.error, isA<SessionExpiredException>());
+        expect(state.valueOrNull, isNull);
+        expect(await _readStoredSession(), isNull);
       },
     );
 
     test(
       'a signed-in session the server later rejects becomes "expired"',
-        () async {
-      _seedSession();
-      final container = containerFor(
-        MockClient((request) async {
-          if (request.url.path == '/api/v1/auth/me') return _me();
-          return _error(401, 'AUTH_SESSION_EXPIRED');
-        }),
-      );
-      await settled(container);
-      expect(container.read(authNotifierProvider).value?.role, 'OWNER');
+      () async {
+        _seedSession();
+        final container = containerFor(
+          MockClient((request) async {
+            if (request.url.path == '/api/v1/auth/me') return _me();
+            return _error(401, 'AUTH_SESSION_EXPIRED');
+          }),
+        );
+        await settled(container);
+        expect(container.read(authNotifierProvider).value?.role, 'OWNER');
 
-      final client = container.read(apiClientProvider);
-      await expectLater(
-        client.get('/api/v1/jobs'),
-        throwsA(isA<ApiException>()),
-      );
+        final client = container.read(apiClientProvider);
+        await expectLater(
+          client.get('/api/v1/jobs'),
+          throwsA(isA<ApiException>()),
+        );
 
-      final state = container.read(authNotifierProvider);
-      expect(state.hasError, isTrue);
-      expect(state.error, isA<SessionExpiredException>());
-      expect(state.valueOrNull, isNull);
-      expect(await _readStoredSession(), isNull);
-      expect(client.accessToken, isNull);
+        final state = container.read(authNotifierProvider);
+        expect(state.hasError, isTrue);
+        expect(state.error, isA<SessionExpiredException>());
+        expect(state.valueOrNull, isNull);
+        expect(await _readStoredSession(), isNull);
+        expect(client.accessToken, isNull);
       },
     );
 
     test(
       'a network failure while refreshing keeps the user signed in',
-        () async {
-      _seedSession();
-      final container = containerFor(
-        MockClient((request) async {
-          final path = request.url.path;
-          if (path == '/api/v1/auth/me') return _me();
-          if (path == '/api/v1/auth/refresh') {
-            throw http.ClientException('offline');
-          }
-          return _error(401, 'AUTH_SESSION_EXPIRED');
-        }),
-      );
-      await settled(container);
+      () async {
+        _seedSession();
+        final container = containerFor(
+          MockClient((request) async {
+            final path = request.url.path;
+            if (path == '/api/v1/auth/me') return _me();
+            if (path == '/api/v1/auth/refresh') {
+              throw http.ClientException('offline');
+            }
+            return _error(401, 'AUTH_SESSION_EXPIRED');
+          }),
+        );
+        await settled(container);
 
-      final client = container.read(apiClientProvider);
-      await expectLater(
-        client.get('/api/v1/jobs'),
-        throwsA(isA<ApiException>()),
-      );
+        final client = container.read(apiClientProvider);
+        await expectLater(
+          client.get('/api/v1/jobs'),
+          throwsA(isA<ApiException>()),
+        );
 
-      final state = container.read(authNotifierProvider);
-      expect(state.hasError, isFalse);
-      expect(state.value, isNotNull);
-      expect(await _readStoredSession(), isNotNull);
-      expect(client.accessToken, 'old-access');
+        final state = container.read(authNotifierProvider);
+        expect(state.hasError, isFalse);
+        expect(state.value, isNotNull);
+        expect(await _readStoredSession(), isNotNull);
+        expect(client.accessToken, 'old-access');
       },
     );
 
@@ -483,24 +484,24 @@ void main() {
 
     test(
       'moves a session saved by the old version into secure storage',
-        () async {
-      FlutterSecureStorage.setMockInitialValues({});
-      SharedPreferences.setMockInitialValues({
-        SecureSessionStore.legacyPrefsKey: legacyJson,
-      });
-      final secure = SecureSessionStore();
+      () async {
+        FlutterSecureStorage.setMockInitialValues({});
+        SharedPreferences.setMockInitialValues({
+          SecureSessionStore.legacyPrefsKey: legacyJson,
+        });
+        final secure = SecureSessionStore();
 
-      expect(await secure.read(), legacyJson);
+        expect(await secure.read(), legacyJson);
 
-      // Now in secure storage, and gone from the plain preferences file.
-      expect(
-        await const FlutterSecureStorage().read(
-          key: SecureSessionStore.storageKey,
-        ),
-        legacyJson,
-      );
-      final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString(SecureSessionStore.legacyPrefsKey), isNull);
+        // Now in secure storage, and gone from the plain preferences file.
+        expect(
+          await const FlutterSecureStorage().read(
+            key: SecureSessionStore.storageKey,
+          ),
+          legacyJson,
+        );
+        final prefs = await SharedPreferences.getInstance();
+        expect(prefs.getString(SecureSessionStore.legacyPrefsKey), isNull);
       },
     );
 

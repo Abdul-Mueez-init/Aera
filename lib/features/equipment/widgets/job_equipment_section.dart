@@ -84,10 +84,10 @@ class _JobEquipmentSectionState extends ConsumerState<JobEquipmentSection> {
   @override
   Widget build(BuildContext context) {
     final units = ref.watch(jobEquipmentProvider(widget.jobId));
-    final count = units.valueOrNull == null
+    final loaded = units.valueOrNull?.value;
+    final count = loaded == null
         ? null
-        : _merged(units.valueOrNull!).length +
-              _waitingLabels(units.valueOrNull!).length;
+        : _merged(loaded).length + _waitingLabels(loaded).length;
 
     return AeraCard(
       padding: const EdgeInsets.all(16),
@@ -135,7 +135,8 @@ class _JobEquipmentSectionState extends ConsumerState<JobEquipmentSection> {
                 ],
               ],
             ),
-            data: (items) {
+            data: (read) {
+              final items = read.value;
               final all = _merged(items);
               final waiting = _waitingLabels(items);
               if (all.isEmpty && waiting.isEmpty) {

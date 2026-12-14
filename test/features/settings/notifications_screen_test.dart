@@ -8,8 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _FakeNotificationsRepository extends notif.NotificationsRepository {
-  _FakeNotificationsRepository(this._response)
-      : super(apiClient: ApiClient());
+  _FakeNotificationsRepository(this._response) : super(apiClient: ApiClient());
 
   final notif.NotificationListResponse _response;
 

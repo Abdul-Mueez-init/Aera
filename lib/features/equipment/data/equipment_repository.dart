@@ -124,9 +124,15 @@ class EquipmentRepository {
   /// Units installed at the job's service address
   /// (`GET /jobs/:jobId/equipment`). The API wraps the list as
   /// `{ items, page, pageSize, total }` and caps it at 100 units.
-  Future<List<Equipment>> listForJob(String jobId) async {
-    final res = await _client.get('/api/v1/jobs/$jobId/equipment');
-    final items = (res as Map<String, dynamic>)['items'] as List<dynamic>;
+  Future<List<Equipment>> listForJob(String jobId) async =>
+      parseJobEquipment(await listForJobJson(jobId));
+
+  /// The server's answer as sent, for the technician read cache.
+  Future<Object?> listForJobJson(String jobId) async =>
+      _client.get('/api/v1/jobs/$jobId/equipment');
+
+  static List<Equipment> parseJobEquipment(Object? raw) {
+    final items = (raw as Map<String, dynamic>)['items'] as List<dynamic>;
     return items
         .map((item) => Equipment.fromJson(item as Map<String, dynamic>))
         .toList();

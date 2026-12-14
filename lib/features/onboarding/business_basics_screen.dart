@@ -302,7 +302,9 @@ class _BusinessBasicsScreenState extends ConsumerState<BusinessBasicsScreen> {
               Center(
                 child: Text(
                   _error!,
-                  style: AeraTypography.bodySm.copyWith(color: AeraColors.danger),
+                  style: AeraTypography.bodySm.copyWith(
+                    color: AeraColors.danger,
+                  ),
                 ),
               ),
             const SizedBox(height: 20),

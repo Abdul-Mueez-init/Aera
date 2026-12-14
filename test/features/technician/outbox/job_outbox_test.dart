@@ -71,7 +71,10 @@ void main() {
     created.clear();
   });
 
-  Future<JobOutbox> make({String scope = 'user1_co1', bool enabled = true}) async {
+  Future<JobOutbox> make({
+    String scope = 'user1_co1',
+    bool enabled = true,
+  }) async {
     final outbox = JobOutbox(
       store: store,
       scope: scope,
@@ -98,33 +101,39 @@ void main() {
   );
 
   group('submit', () {
-    test('online: sends once with a UUID key and leaves nothing queued', () async {
-      final outbox = await make();
+    test(
+      'online: sends once with a UUID key and leaves nothing queued',
+      () async {
+        final outbox = await make();
 
-      final result = await submit(outbox, 'A');
+        final result = await submit(outbox, 'A');
 
-      expect(result, isA<OutboxSent>());
-      expect(server.accepted, hasLength(1));
-      expect(server.accepted.single.key, matches(_uuidV4));
-      expect(server.accepted.single.method, 'POST');
-      expect(outbox.state.items, isEmpty);
-      expect(store.data['user1_co1'], isEmpty);
-    });
+        expect(result, isA<OutboxSent>());
+        expect(server.accepted, hasLength(1));
+        expect(server.accepted.single.key, matches(_uuidV4));
+        expect(server.accepted.single.method, 'POST');
+        expect(outbox.state.items, isEmpty);
+        expect(store.data['user1_co1'], isEmpty);
+      },
+    );
 
-    test('offline: queues, keeps the key, and persists before returning', () async {
-      server.fail = _offline;
-      final outbox = await make();
+    test(
+      'offline: queues, keeps the key, and persists before returning',
+      () async {
+        server.fail = _offline;
+        final outbox = await make();
 
-      final result = await submit(outbox, 'A');
+        final result = await submit(outbox, 'A');
 
-      expect(result, isA<OutboxQueued>());
-      final item = (result as OutboxQueued).item;
-      expect(item.key, matches(_uuidV4));
-      expect(item.jobLabel, '#101 · Jim Halpert');
-      expect(item.queuedAt, now);
-      expect(outbox.state.pendingCount, 1);
-      expect(store.data['user1_co1']!.single.key, item.key);
-    });
+        expect(result, isA<OutboxQueued>());
+        final item = (result as OutboxQueued).item;
+        expect(item.key, matches(_uuidV4));
+        expect(item.jobLabel, '#101 · Jim Halpert');
+        expect(item.queuedAt, now);
+        expect(outbox.state.pendingCount, 1);
+        expect(store.data['user1_co1']!.single.key, item.key);
+      },
+    );
 
     test('a timeout also queues (the server may have received it)', () async {
       server.fail = (_) => TimeoutException('POST request timed out');
@@ -141,15 +150,18 @@ void main() {
       expect(await submit(outbox, 'A'), isA<OutboxQueued>());
     });
 
-    test('a server answer on the first attempt is rethrown and not queued', () async {
-      server.fail = (_) => _api(422, 'VALIDATION_FAILED');
-      final outbox = await make();
+    test(
+      'a server answer on the first attempt is rethrown and not queued',
+      () async {
+        server.fail = (_) => _api(422, 'VALIDATION_FAILED');
+        final outbox = await make();
 
-      await expectLater(submit(outbox, 'A'), throwsA(isA<ApiException>()));
+        await expectLater(submit(outbox, 'A'), throwsA(isA<ApiException>()));
 
-      expect(outbox.state.items, isEmpty);
-      expect(store.data['user1_co1'], isEmpty);
-    });
+        expect(outbox.state.items, isEmpty);
+        expect(store.data['user1_co1'], isEmpty);
+      },
+    );
 
     test('a 5xx on the first attempt is rethrown and not queued', () async {
       server.fail = (_) => _api(503, 'HTTP_503');
@@ -222,21 +234,24 @@ void main() {
       expect(outbox.state.items, isEmpty);
     });
 
-    test('a network failure during replay stops and keeps everything', () async {
-      server.fail = _offline;
-      final outbox = await make();
-      await submit(outbox, 'A', jobId: 'job-1');
-      await submit(outbox, 'B', jobId: 'job-2');
-      final callsBefore = server.attempts.length;
+    test(
+      'a network failure during replay stops and keeps everything',
+      () async {
+        server.fail = _offline;
+        final outbox = await make();
+        await submit(outbox, 'A', jobId: 'job-1');
+        await submit(outbox, 'B', jobId: 'job-2');
+        final callsBefore = server.attempts.length;
 
-      await outbox.drain();
+        await outbox.drain();
 
-      // Only the first item was tried; the second was not even attempted.
-      expect(server.attempts.length, callsBefore + 1);
-      expect(server.attempts.last.summary, 'A');
-      expect(outbox.state.pendingCount, 2);
-      expect(outbox.state.failed, isEmpty);
-    });
+        // Only the first item was tried; the second was not even attempted.
+        expect(server.attempts.length, callsBefore + 1);
+        expect(server.attempts.last.summary, 'A');
+        expect(outbox.state.pendingCount, 2);
+        expect(outbox.state.failed, isEmpty);
+      },
+    );
 
     test('concurrent drains share one run and send each item once', () async {
       server.fail = _offline;
@@ -338,17 +353,20 @@ void main() {
       expect(server.attempts.length, calls);
     });
 
-    test('a stored VALIDATION_FAILED replay is a failure, not a success', () async {
-      server.fail = _offline;
-      final outbox = await make();
-      await submit(outbox, 'A');
+    test(
+      'a stored VALIDATION_FAILED replay is a failure, not a success',
+      () async {
+        server.fail = _offline;
+        final outbox = await make();
+        await submit(outbox, 'A');
 
-      server.fail = (_) => _api(422, 'VALIDATION_FAILED');
-      await outbox.drain();
+        server.fail = (_) => _api(422, 'VALIDATION_FAILED');
+        await outbox.drain();
 
-      expect(outbox.state.failed.single.summary, 'A');
-      expect(outbox.state.failed.single.isFailed, isTrue);
-    });
+        expect(outbox.state.failed.single.summary, 'A');
+        expect(outbox.state.failed.single.isFailed, isTrue);
+      },
+    );
 
     test('403 and 404 are failures too', () async {
       for (final status in [403, 404]) {
@@ -418,19 +436,22 @@ void main() {
   });
 
   group('per-person queues', () {
-    test('another account on the same phone never sees or replays the queue', () async {
-      server.fail = _offline;
-      final mine = await make(scope: 'user1_co1');
-      await submit(mine, 'A');
+    test(
+      'another account on the same phone never sees or replays the queue',
+      () async {
+        server.fail = _offline;
+        final mine = await make(scope: 'user1_co1');
+        await submit(mine, 'A');
 
-      server.fail = null;
-      final theirs = await make(scope: 'user2_co1');
-      await theirs.drain();
+        server.fail = null;
+        final theirs = await make(scope: 'user2_co1');
+        await theirs.drain();
 
-      expect(theirs.state.items, isEmpty);
-      expect(server.accepted, isEmpty);
-      expect(store.data['user1_co1'], hasLength(1));
-    });
+        expect(theirs.state.items, isEmpty);
+        expect(server.accepted, isEmpty);
+        expect(store.data['user1_co1'], hasLength(1));
+      },
+    );
   });
 
   group('wording and helpers', () {

@@ -443,7 +443,8 @@ void main() {
         ..connectError = const ApiException(
           statusCode: 503,
           code: 'ACCOUNTING_NOT_CONFIGURED',
-          message: 'QuickBooks connections are not available on this server right now',
+          message:
+              'QuickBooks connections are not available on this server right now',
         );
       await _pump(tester, repo);
 

@@ -206,73 +206,85 @@ void main() {
   });
 
   group('OWNER onboarding with in-memory wizard', () {
-    test('cold start on non-onboarding, non-portal paths redirects to business-basics', () {
-      for (final path in [
-        '/dashboard',
-        '/jobs',
-        '/customers',
-        '/company-settings',
-      ]) {
+    test(
+      'cold start on non-onboarding, non-portal paths redirects to business-basics',
+      () {
+        for (final path in [
+          '/dashboard',
+          '/jobs',
+          '/customers',
+          '/company-settings',
+        ]) {
+          expect(
+            _redirect(
+              AuthGate.signedIn,
+              path,
+              role: 'OWNER',
+              ownerOnboardingPending: true,
+              wizardBusinessBasicsComplete: false,
+              wizardServiceAreaComplete: false,
+              wizardServicesComplete: false,
+            ),
+            '/onboarding/business-basics',
+            reason: path,
+          );
+        }
+      },
+    );
+
+    test(
+      'pending owner with step 1 complete opening /dashboard redirects to service-area',
+      () {
         expect(
           _redirect(
             AuthGate.signedIn,
-            path,
+            '/dashboard',
             role: 'OWNER',
             ownerOnboardingPending: true,
-            wizardBusinessBasicsComplete: false,
+            wizardBusinessBasicsComplete: true,
             wizardServiceAreaComplete: false,
             wizardServicesComplete: false,
           ),
-          '/onboarding/business-basics',
-          reason: path,
+          '/onboarding/service-area',
         );
-      }
-    });
+      },
+    );
 
-    test('pending owner with step 1 complete opening /dashboard redirects to service-area', () {
-      expect(
-        _redirect(
-          AuthGate.signedIn,
-          '/dashboard',
-          role: 'OWNER',
-          ownerOnboardingPending: true,
-          wizardBusinessBasicsComplete: true,
-          wizardServiceAreaComplete: false,
-          wizardServicesComplete: false,
-        ),
-        '/onboarding/service-area',
-      );
-    });
+    test(
+      'pending owner with step 2 complete opening /dashboard redirects to services',
+      () {
+        expect(
+          _redirect(
+            AuthGate.signedIn,
+            '/dashboard',
+            role: 'OWNER',
+            ownerOnboardingPending: true,
+            wizardBusinessBasicsComplete: true,
+            wizardServiceAreaComplete: true,
+            wizardServicesComplete: false,
+          ),
+          '/onboarding/services',
+        );
+      },
+    );
 
-    test('pending owner with step 2 complete opening /dashboard redirects to services', () {
-      expect(
-        _redirect(
-          AuthGate.signedIn,
-          '/dashboard',
-          role: 'OWNER',
-          ownerOnboardingPending: true,
-          wizardBusinessBasicsComplete: true,
-          wizardServiceAreaComplete: true,
-          wizardServicesComplete: false,
-        ),
-        '/onboarding/services',
-      );
-    });
-
-    test('pending owner with step 3 complete opening /dashboard redirects to team-setup', () {
-      expect(
-        _redirect(
-          AuthGate.signedIn,
-          '/dashboard',
-          role: 'OWNER',
-          ownerOnboardingPending: true,
-          wizardBusinessBasicsComplete: true,
-          wizardServiceAreaComplete: true,
-          wizardServicesComplete: true,
-        ),
-        '/onboarding/team-setup',
-      );
-    });
+    test(
+      'pending owner with step 3 complete opening /dashboard redirects to team-setup',
+      () {
+        expect(
+          _redirect(
+            AuthGate.signedIn,
+            '/dashboard',
+            role: 'OWNER',
+            ownerOnboardingPending: true,
+            wizardBusinessBasicsComplete: true,
+            wizardServiceAreaComplete: true,
+            wizardServicesComplete: true,
+          ),
+          '/onboarding/team-setup',
+        );
+      },
+    );
 
     test('cannot jump to service-area without business basics complete', () {
       expect(
@@ -355,12 +367,7 @@ void main() {
 
   group('TECHNICIAN and PORTAL paths unchanged', () {
     test('TECHNICIAN goes to technician-home on entry screens', () {
-      for (final path in [
-        '/splash',
-        '/welcome',
-        '/login',
-        '/sign-up',
-      ]) {
+      for (final path in ['/splash', '/welcome', '/login', '/sign-up']) {
         expect(
           _redirect(AuthGate.signedIn, path, role: 'TECHNICIAN'),
           '/technician-home',
@@ -582,7 +589,10 @@ void main() {
 
   group('owner-only routes', () {
     test('OWNER may open Accounting', () {
-      expect(_redirect(AuthGate.signedIn, '/accounting', role: 'OWNER'), isNull);
+      expect(
+        _redirect(AuthGate.signedIn, '/accounting', role: 'OWNER'),
+        isNull,
+      );
     });
 
     test('DISPATCHER is sent to the dashboard', () {

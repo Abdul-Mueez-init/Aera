@@ -86,7 +86,10 @@ class _TextPromptDialogState extends State<_TextPromptDialog> {
     return AlertDialog(
       backgroundColor: AeraColors.surface,
       shape: RoundedRectangleBorder(borderRadius: AeraRadii.borderLg),
-      title: Text(widget.title, style: AeraTypography.h3.copyWith(fontSize: 17)),
+      title: Text(
+        widget.title,
+        style: AeraTypography.h3.copyWith(fontSize: 17),
+      ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,

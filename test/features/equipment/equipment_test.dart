@@ -12,6 +12,7 @@ import 'package:aera/features/technician/outbox/job_outbox.dart';
 import 'package:aera/features/technician/outbox/job_outbox_provider.dart';
 import 'package:aera/features/technician/outbox/outbox_item.dart';
 import 'package:aera/features/technician/outbox/outbox_store.dart';
+import 'package:aera/features/technician/providers/technician_read_providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -36,7 +37,8 @@ class _FakeEquipmentRepository extends EquipmentRepository {
   _FakeEquipmentRepository({this.units = const [], this.listError})
     : super(ApiClient(baseUrl: 'http://test.local'));
 
-  final List<Equipment> units;
+  /// Units as the server sends them.
+  final List<Map<String, dynamic>> units;
   final Object? listError;
 
   /// Errors thrown by successive `createForJob` calls; then calls succeed.
@@ -44,9 +46,9 @@ class _FakeEquipmentRepository extends EquipmentRepository {
   final List<Map<String, Object?>> created = [];
 
   @override
-  Future<List<Equipment>> listForJob(String jobId) async {
+  Future<Object?> listForJobJson(String jobId) async {
     if (listError != null) throw listError!;
-    return units;
+    return {'items': units};
   }
 
   @override
@@ -115,7 +117,7 @@ class _FakeJobsRepository extends JobsRepository {
   _FakeJobsRepository() : super(ApiClient(baseUrl: 'http://test.local'));
 
   @override
-  Future<Job> getJob(String jobId) async => Job.fromJson({
+  Future<Object?> getJobJson(String jobId) async => {
     'id': jobId,
     'jobNumber': 101,
     'serviceType': 'AC repair',
@@ -124,11 +126,14 @@ class _FakeJobsRepository extends JobsRepository {
     'type': 'REPAIR',
     'customer': {'id': 'c-1', 'firstName': 'Jim', 'lastName': 'Halpert'},
     'serviceAddress': {'id': 'addr-1'},
-  });
+  };
 }
 
 Widget _host(_FakeEquipmentRepository repo, Widget child) => ProviderScope(
-  overrides: [equipmentRepositoryProvider.overrideWithValue(repo)],
+  overrides: [
+    equipmentRepositoryProvider.overrideWithValue(repo),
+    technicianReadCacheProvider.overrideWithValue(null),
+  ],
   child: MaterialApp(
     home: Scaffold(body: SingleChildScrollView(child: child)),
   ),
@@ -263,9 +268,7 @@ void main() {
     testWidgets('lists units with type, make, model, serial and install year', (
       tester,
     ) async {
-      final repo = _FakeEquipmentRepository(
-        units: [Equipment.fromJson(_unitJson)],
-      );
+      final repo = _FakeEquipmentRepository(units: [_unitJson]);
       await tester.pumpWidget(
         _host(repo, const JobEquipmentSection(jobId: 'job-1')),
       );
@@ -296,7 +299,7 @@ void main() {
     testWidgets('read-only mode hides the Add unit button', (tester) async {
       await tester.pumpWidget(
         _host(
-          _FakeEquipmentRepository(units: [Equipment.fromJson(_unitJson)]),
+          _FakeEquipmentRepository(units: [_unitJson]),
           const JobEquipmentSection(jobId: 'job-1', canAdd: false),
         ),
       );
@@ -341,9 +344,9 @@ void main() {
           overrides: [
             equipmentRepositoryProvider.overrideWithValue(repo),
             jobsRepositoryProvider.overrideWithValue(_FakeJobsRepository()),
+            technicianReadCacheProvider.overrideWithValue(null),
             jobOutboxProvider.overrideWith(
-              (ref) =>
-                  JobOutbox(store: store, scope: 's', send: server.call),
+              (ref) => JobOutbox(store: store, scope: 's', send: server.call),
             ),
           ],
           child: MaterialApp(
@@ -354,10 +357,11 @@ void main() {
                     onPressed: () async {
                       final unit =
                           await showModalBottomSheet<AddEquipmentResult>(
-                        context: context,
-                        isScrollControlled: true,
-                        builder: (_) => const AddEquipmentSheet(jobId: 'job-1'),
-                      );
+                            context: context,
+                            isScrollControlled: true,
+                            builder: (_) =>
+                                const AddEquipmentSheet(jobId: 'job-1'),
+                          );
                       onResult(unit);
                     },
                     child: const Text('open'),

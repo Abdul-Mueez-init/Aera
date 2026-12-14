@@ -56,13 +56,11 @@ class _FakeAiRepository extends AiRepository {
       assistantMessage: AiMessage(
         id: 'msg-a1',
         role: 'ASSISTANT',
-        content: 'There is 1 job at risk: JOB-000001 due to unassigned technician.',
+        content:
+            'There is 1 job at risk: JOB-000001 due to unassigned technician.',
         createdAt: DateTime.now(),
         toolCalls: [
-          const AiToolCallSummary(
-            name: 'get_jobs_at_risk',
-            input: {},
-          ),
+          const AiToolCallSummary(name: 'get_jobs_at_risk', input: {}),
         ],
       ),
     );
@@ -90,13 +88,11 @@ class _FakeAiRepository extends AiRepository {
         AiMessage(
           id: 'msg-a1',
           role: 'ASSISTANT',
-          content: 'There is 1 job at risk: JOB-000001 due to unassigned technician.',
+          content:
+              'There is 1 job at risk: JOB-000001 due to unassigned technician.',
           createdAt: DateTime.now(),
           toolCalls: [
-            const AiToolCallSummary(
-              name: 'get_jobs_at_risk',
-              input: {},
-            ),
+            const AiToolCallSummary(name: 'get_jobs_at_risk', input: {}),
           ],
         ),
       ],
@@ -112,9 +108,7 @@ void main() {
 
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [
-          aiRepositoryProvider.overrideWithValue(fakeRepo),
-        ],
+        overrides: [aiRepositoryProvider.overrideWithValue(fakeRepo)],
         child: const MaterialApp(home: AiOperationsAssistantScreen()),
       ),
     );
@@ -126,32 +120,36 @@ void main() {
     expect(find.text('Give me a business metrics summary.'), findsOneWidget);
   });
 
-  testWidgets('tapping a preset question creates conversation and renders reply with link to job', (
-    tester,
-  ) async {
-    final fakeRepo = _FakeAiRepository();
+  testWidgets(
+    'tapping a preset question creates conversation and renders reply with link to job',
+    (tester) async {
+      final fakeRepo = _FakeAiRepository();
 
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          aiRepositoryProvider.overrideWithValue(fakeRepo),
-        ],
-        child: const MaterialApp(home: AiOperationsAssistantScreen()),
-      ),
-    );
-    await tester.pumpAndSettle();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [aiRepositoryProvider.overrideWithValue(fakeRepo)],
+          child: const MaterialApp(home: AiOperationsAssistantScreen()),
+        ),
+      );
+      await tester.pumpAndSettle();
 
-    // Tap first preset
-    await tester.tap(find.text('Which jobs are at risk today?').first);
-    await tester.pumpAndSettle();
+      // Tap first preset
+      await tester.tap(find.text('Which jobs are at risk today?').first);
+      await tester.pumpAndSettle();
 
-    expect(fakeRepo.createCalls, 1);
-    expect(fakeRepo.postCalls, 1);
+      expect(fakeRepo.createCalls, 1);
+      expect(fakeRepo.postCalls, 1);
 
-    // Verify messages and tool call badge
-    expect(find.text('There is 1 job at risk: JOB-000001 due to unassigned technician.'), findsOneWidget);
-    expect(find.text('Checked: Jobs at risk'), findsOneWidget);
-    // Verify job detail linking chip
-    expect(find.text('View JOB-000001'), findsOneWidget);
-  });
+      // Verify messages and tool call badge
+      expect(
+        find.text(
+          'There is 1 job at risk: JOB-000001 due to unassigned technician.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Checked: Jobs at risk'), findsOneWidget);
+      // Verify job detail linking chip
+      expect(find.text('View JOB-000001'), findsOneWidget);
+    },
+  );
 }

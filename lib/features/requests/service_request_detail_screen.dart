@@ -17,30 +17,41 @@ class ServiceRequestDetailScreen extends ConsumerWidget {
       appBar: AppBar(title: const Text('Request detail')),
       body: request.when(
         loading: () => const Center(child: CircularProgressIndicator()),
-        error: (error, _) => Center(child: Text(
-          error is ApiException ? error.message : 'Could not load request',
-        )),
+        error: (error, _) => Center(
+          child: Text(
+            error is ApiException ? error.message : 'Could not load request',
+          ),
+        ),
         data: (item) => ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            Text('REQ-${item.requestNumber}',
-                style: Theme.of(context).textTheme.labelLarge),
+            Text(
+              'REQ-${item.requestNumber}',
+              style: Theme.of(context).textTheme.labelLarge,
+            ),
             const SizedBox(height: 6),
             Text(item.title, style: Theme.of(context).textTheme.headlineSmall),
             const SizedBox(height: 8),
             Text('${item.customerName}\n${item.address}'),
             const SizedBox(height: 16),
-            Card(child: Padding(
-              padding: const EdgeInsets.all(16),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(item.status.replaceAll('_', ' '),
-                    style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: 8),
-                Text(item.description),
-                const SizedBox(height: 8),
-                Text('${item.serviceCategory} · ${item.priority}'),
-              ]),
-            )),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      item.status.replaceAll('_', ' '),
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 8),
+                    Text(item.description),
+                    const SizedBox(height: 8),
+                    Text('${item.serviceCategory} · ${item.priority}'),
+                  ],
+                ),
+              ),
+            ),
             const SizedBox(height: 16),
             if (item.status == 'SUBMITTED' || item.status == 'NEEDS_INFO')
               _RequestInfoButton(requestId: requestId),
@@ -51,7 +62,11 @@ class ServiceRequestDetailScreen extends ConsumerWidget {
                 requestId: requestId,
               ),
             if (item.status == 'ACCEPTED')
-              _ActionButton(label: 'Close request', action: 'close', requestId: requestId),
+              _ActionButton(
+                label: 'Close request',
+                action: 'close',
+                requestId: requestId,
+              ),
             const SizedBox(height: 16),
             _MediaSection(requestId: requestId),
             const SizedBox(height: 16),
@@ -59,19 +74,23 @@ class ServiceRequestDetailScreen extends ConsumerWidget {
             const SizedBox(height: 16),
             Text('Activity', style: Theme.of(context).textTheme.titleMedium),
             const SizedBox(height: 8),
-            ...item.events.map((event) => ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(event.type.replaceAll('_', ' ')),
-              subtitle: Text([
-                if (event.fromStatus != null) '${event.fromStatus} → ',
-                event.toStatus ?? '',
-                if (event.actorName != null) ' · ${event.actorName}',
-              ].join()),
-              trailing: Text(
-                '${event.createdAt.month}/${event.createdAt.day}',
-                style: Theme.of(context).textTheme.labelSmall,
+            ...item.events.map(
+              (event) => ListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(event.type.replaceAll('_', ' ')),
+                subtitle: Text(
+                  [
+                    if (event.fromStatus != null) '${event.fromStatus} → ',
+                    event.toStatus ?? '',
+                    if (event.actorName != null) ' · ${event.actorName}',
+                  ].join(),
+                ),
+                trailing: Text(
+                  '${event.createdAt.month}/${event.createdAt.day}',
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
               ),
-            )),
+            ),
           ],
         ),
       ),
@@ -148,8 +167,8 @@ class _MediaThumb extends StatelessWidget {
             item.kind == 'VIDEO'
                 ? Icons.videocam
                 : item.kind == 'PHOTO'
-                    ? Icons.image
-                    : Icons.description,
+                ? Icons.image
+                : Icons.description,
           );
     return Tooltip(
       message: item.caption ?? item.mimeType,
@@ -158,11 +177,11 @@ class _MediaThumb extends StatelessWidget {
   }
 
   Widget _placeholder(IconData icon) => Container(
-        width: 96,
-        height: 96,
-        color: AeraColors.canvas,
-        child: Icon(icon, color: AeraColors.inkSoft),
-      );
+    width: 96,
+    height: 96,
+    color: AeraColors.canvas,
+    child: Icon(icon, color: AeraColors.inkSoft),
+  );
 }
 
 class _MessageThread extends ConsumerStatefulWidget {
@@ -195,8 +214,9 @@ class _MessageThreadState extends ConsumerState<_MessageThread> {
       ref.invalidate(requestMessagesProvider(widget.requestId));
     } on ApiException catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.message)));
       }
     } finally {
       if (mounted) setState(() => _sending = false);
@@ -221,37 +241,39 @@ class _MessageThreadState extends ConsumerState<_MessageThread> {
               ? const Text('No messages yet')
               : Column(
                   children: items
-                      .map((message) => Align(
-                            alignment: message.isStaff
-                                ? Alignment.centerLeft
-                                : Alignment.centerRight,
-                            child: Container(
-                              margin: const EdgeInsets.only(bottom: 6),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 12,
-                                vertical: 8,
-                              ),
-                              decoration: BoxDecoration(
-                                color: message.isStaff
-                                    ? AeraColors.canvas
-                                    : Theme.of(context).colorScheme.primaryContainer,
-                                borderRadius: BorderRadius.circular(12),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(message.body),
-                                  const SizedBox(height: 2),
-                                  Text(
-                                    '${message.isStaff ? (message.authorName ?? 'Staff') : 'Customer'} · ${message.createdAt.hour.toString().padLeft(2, '0')}:${message.createdAt.minute.toString().padLeft(2, '0')}',
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .labelSmall,
-                                  ),
-                                ],
-                              ),
+                      .map(
+                        (message) => Align(
+                          alignment: message.isStaff
+                              ? Alignment.centerLeft
+                              : Alignment.centerRight,
+                          child: Container(
+                            margin: const EdgeInsets.only(bottom: 6),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 8,
                             ),
-                          ))
+                            decoration: BoxDecoration(
+                              color: message.isStaff
+                                  ? AeraColors.canvas
+                                  : Theme.of(
+                                      context,
+                                    ).colorScheme.primaryContainer,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(message.body),
+                                const SizedBox(height: 2),
+                                Text(
+                                  '${message.isStaff ? (message.authorName ?? 'Staff') : 'Customer'} · ${message.createdAt.hour.toString().padLeft(2, '0')}:${message.createdAt.minute.toString().padLeft(2, '0')}',
+                                  style: Theme.of(context).textTheme.labelSmall,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      )
                       .toList(),
                 ),
         ),
@@ -331,8 +353,9 @@ class _RequestInfoButton extends ConsumerWidget {
         ref.invalidate(requestsListProvider);
       } on ApiException catch (error) {
         if (context.mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text(error.message)));
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(error.message)));
         }
       }
     },
@@ -359,8 +382,9 @@ class _ActionButton extends ConsumerWidget {
         ref.invalidate(requestsListProvider);
       } on ApiException catch (error) {
         if (context.mounted) {
-          ScaffoldMessenger.of(context)
-              .showSnackBar(SnackBar(content: Text(error.message)));
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(SnackBar(content: Text(error.message)));
         }
       }
     },

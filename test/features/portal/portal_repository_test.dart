@@ -392,11 +392,11 @@ void main() {
 
   group('Phase 3 request intake', () {
     PortalRepository repoWith(MockClient client) => PortalRepository(
-          baseUrl: 'https://api.test',
-          client: client,
-          store: _MemoryPortalSessionStore(),
-          forceWebTransport: true,
-        );
+      baseUrl: 'https://api.test',
+      client: client,
+      store: _MemoryPortalSessionStore(),
+      forceWebTransport: true,
+    );
 
     test('createWorkspaceRequest sends Idempotency-Key header plus '
         'newAddress/equipmentInfo', () async {
@@ -404,7 +404,9 @@ void main() {
       final repo = repoWith(
         MockClient((request) async {
           captured = request;
-          return _json(201, {'data': {'id': 'req-1'}});
+          return _json(201, {
+            'data': {'id': 'req-1'},
+          });
         }),
       );
 
@@ -444,12 +446,16 @@ void main() {
             });
           }
           if (request.url.path.endsWith('/media')) {
-            return _json(201, {'data': {'id': 'att-1'}});
+            return _json(201, {
+              'data': {'id': 'att-1'},
+            });
           }
           if (request.url.host == 'storage.test') {
             return http.Response('', 200);
           }
-          return _json(500, {'error': {'message': 'unexpected'}});
+          return _json(500, {
+            'error': {'message': 'unexpected'},
+          });
         }),
       );
 
@@ -491,31 +497,31 @@ void main() {
       );
     });
 
-    test('workspaceList parses list payloads and postRequestMessage posts',
-        () async {
-      final repo = repoWith(
-        MockClient((request) async {
-          if (request.method == 'GET') {
-            return _json(200, {
-              'data': [
-                {'id': 'm1', 'authorType': 'STAFF', 'body': 'hi'},
-              ],
+    test(
+      'workspaceList parses list payloads and postRequestMessage posts',
+      () async {
+        final repo = repoWith(
+          MockClient((request) async {
+            if (request.method == 'GET') {
+              return _json(200, {
+                'data': [
+                  {'id': 'm1', 'authorType': 'STAFF', 'body': 'hi'},
+                ],
+              });
+            }
+            return _json(201, {
+              'data': {'id': 'm2', 'authorType': 'CUSTOMER', 'body': 'hello'},
             });
-          }
-          return _json(201, {
-            'data': {'id': 'm2', 'authorType': 'CUSTOMER', 'body': 'hello'},
-          });
-        }),
-      );
+          }),
+        );
 
-      final messages = await repo.workspaceList(
-        'requests/req-1/messages',
-      );
-      expect(messages, isA<List>());
-      expect((messages as List).single['authorType'], 'STAFF');
+        final messages = await repo.workspaceList('requests/req-1/messages');
+        expect(messages, isA<List>());
+        expect((messages as List).single['authorType'], 'STAFF');
 
-      final posted = await repo.postRequestMessage('req-1', 'hello');
-      expect(posted, isA<PortalSessionActive>());
-    });
+        final posted = await repo.postRequestMessage('req-1', 'hello');
+        expect(posted, isA<PortalSessionActive>());
+      },
+    );
   });
 }

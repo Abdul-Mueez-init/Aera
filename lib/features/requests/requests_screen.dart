@@ -62,7 +62,9 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
       body: requests.when(
         loading: () => const Center(child: CircularProgressIndicator()),
         error: (error, _) => _ErrorState(
-          message: error is ApiException ? error.message : 'Could not load requests',
+          message: error is ApiException
+              ? error.message
+              : 'Could not load requests',
           onRetry: () => ref.invalidate(requestsListProvider),
         ),
         data: (page) => RefreshIndicator(
@@ -86,12 +88,12 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
                         label: Text(entry.key),
                         selected: selected,
                         onSelected: (_) {
-                          ref.read(requestsQueryProvider.notifier).state =
-                              query.copyWith(
-                            page: 1,
-                            status: entry.value,
-                            clearStatus: entry.value == null,
-                          );
+                          ref.read(requestsQueryProvider.notifier).state = query
+                              .copyWith(
+                                page: 1,
+                                status: entry.value,
+                                clearStatus: entry.value == null,
+                              );
                         },
                       ),
                     );
@@ -111,8 +113,9 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
                           label: Text(entry.key),
                           selected: selected,
                           onSelected: (_) {
-                            ref.read(requestsQueryProvider.notifier).state =
-                                query.copyWith(
+                            ref
+                                .read(requestsQueryProvider.notifier)
+                                .state = query.copyWith(
                               page: 1,
                               aging: entry.value,
                               clearAging: entry.value == null,
@@ -125,12 +128,12 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
                       label: const Text('Inspection'),
                       selected: query.requiresInspection == true,
                       onSelected: (selected) {
-                        ref.read(requestsQueryProvider.notifier).state =
-                            query.copyWith(
-                          page: 1,
-                          requiresInspection: selected ? true : null,
-                          clearInspection: !selected,
-                        );
+                        ref.read(requestsQueryProvider.notifier).state = query
+                            .copyWith(
+                              page: 1,
+                              requiresInspection: selected ? true : null,
+                              clearInspection: !selected,
+                            );
                       },
                     ),
                   ],
@@ -140,29 +143,35 @@ class _RequestsScreenState extends ConsumerState<RequestsScreen> {
               if (page.items.isEmpty)
                 const Padding(
                   padding: EdgeInsets.symmetric(vertical: 56),
-                  child: Center(child: Text('No service requests match these filters')),
+                  child: Center(
+                    child: Text('No service requests match these filters'),
+                  ),
                 )
               else
-                ...page.items.map((item) => Padding(
-                      padding: const EdgeInsets.only(bottom: 10),
-                      child: _RequestCard(request: item),
-                    )),
+                ...page.items.map(
+                  (item) => Padding(
+                    padding: const EdgeInsets.only(bottom: 10),
+                    child: _RequestCard(request: item),
+                  ),
+                ),
               if (page.meta.pageCount > 1)
                 Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     IconButton(
                       onPressed: page.meta.page > 1
-                          ? () => ref.read(requestsQueryProvider.notifier).state =
-                              query.copyWith(page: page.meta.page - 1)
+                          ? () =>
+                                ref.read(requestsQueryProvider.notifier).state =
+                                    query.copyWith(page: page.meta.page - 1)
                           : null,
                       icon: const Icon(Icons.chevron_left),
                     ),
                     Text('${page.meta.page} / ${page.meta.pageCount}'),
                     IconButton(
                       onPressed: page.meta.page < page.meta.pageCount
-                          ? () => ref.read(requestsQueryProvider.notifier).state =
-                              query.copyWith(page: page.meta.page + 1)
+                          ? () =>
+                                ref.read(requestsQueryProvider.notifier).state =
+                                    query.copyWith(page: page.meta.page + 1)
                           : null,
                       icon: const Icon(Icons.chevron_right),
                     ),
@@ -181,44 +190,44 @@ class _RequestCard extends StatelessWidget {
   final ServiceRequest request;
   @override
   Widget build(BuildContext context) => InkWell(
-        onTap: () => context.push('/service-requests/${request.id}'),
-        borderRadius: BorderRadius.circular(12),
-        child: AeraCard(
-          padding: const EdgeInsets.all(14),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+    onTap: () => context.push('/service-requests/${request.id}'),
+    borderRadius: BorderRadius.circular(12),
+    child: AeraCard(
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'REQ-${request.requestNumber} · ${request.title}',
-                      style: AeraTypography.bodyMedium.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
+              Expanded(
+                child: Text(
+                  'REQ-${request.requestNumber} · ${request.title}',
+                  style: AeraTypography.bodyMedium.copyWith(
+                    fontWeight: FontWeight.w700,
                   ),
-                  AeraStatusChip(
-                    label: request.status.replaceAll('_', ' '),
-                    type: _statusType(request.status),
-                  ),
-                ],
+                ),
               ),
-              const SizedBox(height: 8),
-              Text(request.customerName, style: AeraTypography.bodySm),
-              if (request.address.isNotEmpty)
-                Text(request.address, style: AeraTypography.bodySm),
-              const SizedBox(height: 8),
-              Text(
-                request.requiresInspection
-                    ? '${request.serviceCategory} · Inspection'
-                    : request.serviceCategory,
-                style: AeraTypography.label,
+              AeraStatusChip(
+                label: request.status.replaceAll('_', ' '),
+                type: _statusType(request.status),
               ),
             ],
           ),
-        ),
-      );
+          const SizedBox(height: 8),
+          Text(request.customerName, style: AeraTypography.bodySm),
+          if (request.address.isNotEmpty)
+            Text(request.address, style: AeraTypography.bodySm),
+          const SizedBox(height: 8),
+          Text(
+            request.requiresInspection
+                ? '${request.serviceCategory} · Inspection'
+                : request.serviceCategory,
+            style: AeraTypography.label,
+          ),
+        ],
+      ),
+    ),
+  );
 }
 
 class _ErrorState extends StatelessWidget {
@@ -227,11 +236,13 @@ class _ErrorState extends StatelessWidget {
   final VoidCallback onRetry;
   @override
   Widget build(BuildContext context) => Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [Text(message), const SizedBox(height: 12), TextButton(
-            onPressed: onRetry, child: const Text('Retry'),
-          )],
-        ),
-      );
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text(message),
+        const SizedBox(height: 12),
+        TextButton(onPressed: onRetry, child: const Text('Retry')),
+      ],
+    ),
+  );
 }

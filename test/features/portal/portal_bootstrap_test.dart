@@ -56,7 +56,9 @@ class FakePortalRepository extends PortalRepository {
 }
 
 PortalSessionActive _workspaceActive() => const PortalSessionActive(
-  workspace: {'customer': {'id': 'cust-1'}},
+  workspace: {
+    'customer': {'id': 'cust-1'},
+  },
 );
 
 void main() {
@@ -75,40 +77,40 @@ void main() {
   });
 
   group('PortalSessionController.bootstrap', () {
-    test(
-      'a new link exchanges FIRST and replaces the stale session — the '
-      'existing session is never even probed',
-      () async {
-        // An old session exists on this device…
-        repository.sessionResult = const PortalSessionActive();
-        repository.workspaceResult = _workspaceActive();
-        // …and the customer taps a NEW link.
-        repository.exchangeResult = const PortalSessionActive();
-
-        final outcome = await controller().bootstrap(fragmentToken: 'new-tok');
-
-        expect(outcome, PortalBootstrapOutcome.active);
-        expect(repository.exchangeCalls, 1);
-        expect(repository.lastExchangeToken, 'new-tok');
-        // Exchange-first means the stale session probe never ran: old
-        // workspace data cannot render under the new link.
-        expect(repository.sessionCalls, 0);
-      },
-    );
-
-    test('dead link + live session keeps the session (re-opened link)', () async {
-      repository.exchangeResult = const PortalClosed(
-        variant: PortalClosedVariant.alreadyUsed,
-      );
+    test('a new link exchanges FIRST and replaces the stale session — the '
+        'existing session is never even probed', () async {
+      // An old session exists on this device…
       repository.sessionResult = const PortalSessionActive();
       repository.workspaceResult = _workspaceActive();
+      // …and the customer taps a NEW link.
+      repository.exchangeResult = const PortalSessionActive();
 
-      final outcome = await controller().bootstrap(fragmentToken: 'used-tok');
+      final outcome = await controller().bootstrap(fragmentToken: 'new-tok');
 
       expect(outcome, PortalBootstrapOutcome.active);
       expect(repository.exchangeCalls, 1);
-      expect(repository.sessionCalls, 1);
+      expect(repository.lastExchangeToken, 'new-tok');
+      // Exchange-first means the stale session probe never ran: old
+      // workspace data cannot render under the new link.
+      expect(repository.sessionCalls, 0);
     });
+
+    test(
+      'dead link + live session keeps the session (re-opened link)',
+      () async {
+        repository.exchangeResult = const PortalClosed(
+          variant: PortalClosedVariant.alreadyUsed,
+        );
+        repository.sessionResult = const PortalSessionActive();
+        repository.workspaceResult = _workspaceActive();
+
+        final outcome = await controller().bootstrap(fragmentToken: 'used-tok');
+
+        expect(outcome, PortalBootstrapOutcome.active);
+        expect(repository.exchangeCalls, 1);
+        expect(repository.sessionCalls, 1);
+      },
+    );
 
     test('dead link + dead session shows the link closed state', () async {
       repository.exchangeResult = const PortalClosed(
@@ -136,13 +138,16 @@ void main() {
       expect(repository.sessionCalls, 1);
     });
 
-    test('exchange network failure + no session is a retryable error', () async {
-      repository.exchangeResult = const PortalFailure('offline');
-      repository.sessionResult = const PortalInvalid();
+    test(
+      'exchange network failure + no session is a retryable error',
+      () async {
+        repository.exchangeResult = const PortalFailure('offline');
+        repository.sessionResult = const PortalInvalid();
 
-      final outcome = await controller().bootstrap(fragmentToken: 'tok');
+        final outcome = await controller().bootstrap(fragmentToken: 'tok');
 
-      expect(outcome, PortalBootstrapOutcome.error);
-    });
+        expect(outcome, PortalBootstrapOutcome.error);
+      },
+    );
   });
 }

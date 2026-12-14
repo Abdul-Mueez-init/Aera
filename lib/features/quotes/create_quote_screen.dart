@@ -741,8 +741,7 @@ class _CreateQuoteScreenState extends ConsumerState<CreateQuoteScreen> {
                       ),
                       border: OutlineInputBorder(
                         borderRadius: AeraRadii.borderMd,
-                        borderSide:
-                            const BorderSide(color: AeraColors.line),
+                        borderSide: const BorderSide(color: AeraColors.line),
                       ),
                     ),
                     items: const [
@@ -756,8 +755,7 @@ class _CreateQuoteScreenState extends ConsumerState<CreateQuoteScreen> {
                         child: Text('Percent of total'),
                       ),
                     ],
-                    onChanged: (v) =>
-                        setState(() => _depositType = v),
+                    onChanged: (v) => setState(() => _depositType = v),
                   ),
                   if (_depositType != null) ...[
                     const SizedBox(height: 10),
@@ -767,10 +765,9 @@ class _CreateQuoteScreenState extends ConsumerState<CreateQuoteScreen> {
                           : 'Deposit percent (%)',
                       hintText: _depositType == 'FIXED' ? '0.00' : '25',
                       controller: _depositValueController,
-                      keyboardType:
-                          const TextInputType.numberWithOptions(
-                            decimal: true,
-                          ),
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
                       onChanged: (_) => setState(() {}),
                     ),
                   ],

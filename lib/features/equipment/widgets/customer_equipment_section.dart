@@ -47,10 +47,8 @@ class CustomerEquipmentSection extends ConsumerWidget {
       isDismissible: false,
       enableDrag: false,
       backgroundColor: Colors.transparent,
-      builder: (_) => AddOfficeEquipmentSheet(
-        customerId: customerId,
-        addresses: addresses,
-      ),
+      builder: (_) =>
+          AddOfficeEquipmentSheet(customerId: customerId, addresses: addresses),
     );
     if (unit == null) return;
     messenger.showSnackBar(const SnackBar(content: Text('Unit added')));
@@ -59,8 +57,7 @@ class CustomerEquipmentSection extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final role = ref.watch(currentRoleProvider);
-    final showAdd =
-        canAddUnits && (role == 'OWNER' || role == 'DISPATCHER');
+    final showAdd = canAddUnits && (role == 'OWNER' || role == 'DISPATCHER');
     final equipment = ref.watch(customerEquipmentProvider(customerId));
     final total = equipment.valueOrNull?.total;
 
@@ -228,10 +225,7 @@ class _UnitTile extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 2),
-          Text(
-            [unit.type, ?label].join(' · '),
-            style: AeraTypography.bodySm,
-          ),
+          Text([unit.type, ?label].join(' · '), style: AeraTypography.bodySm),
           const SizedBox(height: 2),
           Text(unit.ageDescription(today), style: AeraTypography.bodySm),
           if (unit.serialNumber != null) ...[

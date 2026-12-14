@@ -9,8 +9,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  testWidgets('DashboardScreen renders real user greeting and empty states',
-      (tester) async {
+  testWidgets('DashboardScreen renders real user greeting and empty states', (
+    tester,
+  ) async {
     const testUser = AuthUser(
       id: 'user-1',
       email: 'owner@test.com',
@@ -46,22 +47,22 @@ void main() {
       alerts: [],
     );
 
-    const emptyToday = DashboardToday(
-      date: '2026-10-14',
-      jobs: [],
-    );
+    const emptyToday = DashboardToday(date: '2026-10-14', jobs: []);
 
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
           currentUserProvider.overrideWithValue(testUser),
           currentCompanyProvider.overrideWithValue(testCompany),
-          dashboardSummaryProvider
-              .overrideWith((ref) => Future.value(emptySummary)),
-          dashboardAlertsProvider
-              .overrideWith((ref) => Future.value(emptyAlerts)),
-          dashboardTodayProvider(50)
-              .overrideWith((ref) => Future.value(emptyToday)),
+          dashboardSummaryProvider.overrideWith(
+            (ref) => Future.value(emptySummary),
+          ),
+          dashboardAlertsProvider.overrideWith(
+            (ref) => Future.value(emptyAlerts),
+          ),
+          dashboardTodayProvider(
+            50,
+          ).overrideWith((ref) => Future.value(emptyToday)),
           getStartedProvider.overrideWith(
             (ref) => Future.value(
               const GetStartedProgress(
@@ -72,9 +73,7 @@ void main() {
             ),
           ),
         ],
-        child: const MaterialApp(
-          home: DashboardScreen(),
-        ),
+        child: const MaterialApp(home: DashboardScreen()),
       ),
     );
 
@@ -89,15 +88,14 @@ void main() {
     expect(find.text('No jobs scheduled for today'), findsOneWidget);
   });
 
-  testWidgets('DashboardScreen renders alerts and scheduled today jobs',
-      (tester) async {
+  testWidgets('DashboardScreen renders alerts and scheduled today jobs', (
+    tester,
+  ) async {
     const summary = DashboardSummary(
       date: '2026-10-14',
       timezone: 'UTC',
       jobsToday: 1,
-      jobsByStatus: [
-        JobStatusCount(status: 'SCHEDULED', count: 1),
-      ],
+      jobsByStatus: [JobStatusCount(status: 'SCHEDULED', count: 1)],
       unassignedJobs: 0,
       outstandingInvoices: OutstandingInvoices(
         count: 1,
@@ -123,7 +121,8 @@ void main() {
           jobId: 'job-123',
           jobNumber: 'JOB-42',
           customerName: 'Robert Vance',
-          message: 'Job JOB-42 was scheduled to start at 08:00 but is still SCHEDULED',
+          message:
+              'Job JOB-42 was scheduled to start at 08:00 but is still SCHEDULED',
           severity: 'warning',
         ),
       ],
@@ -162,9 +161,7 @@ void main() {
             ),
           ),
         ],
-        child: const MaterialApp(
-          home: DashboardScreen(),
-        ),
+        child: const MaterialApp(home: DashboardScreen()),
       ),
     );
 
@@ -179,7 +176,10 @@ void main() {
 
     // Verify alert displayed
     expect(find.text('PAST_START_TIME'), findsOneWidget);
-    expect(find.textContaining('Job JOB-42 was scheduled to start'), findsOneWidget);
+    expect(
+      find.textContaining('Job JOB-42 was scheduled to start'),
+      findsOneWidget,
+    );
 
     // Verify today's job displayed
     expect(find.text('Robert Vance'), findsOneWidget);

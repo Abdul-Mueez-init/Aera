@@ -12,12 +12,14 @@ import '../../core/widgets/aera_card.dart';
 import '../../core/widgets/aera_status_chip.dart';
 import '../../core/widgets/aera_text_field.dart';
 import '../../core/widgets/text_prompt_dialog.dart';
+import '../equipment/providers/equipment_provider.dart';
 import '../equipment/widgets/job_equipment_section.dart';
 import '../jobs/data/jobs_repository.dart';
 import '../jobs/providers/jobs_provider.dart';
 import 'outbox/job_outbox.dart';
 import 'outbox/technician_writes.dart';
 import 'providers/technician_provider.dart';
+import 'providers/technician_read_providers.dart';
 import 'widgets/pending_updates_banner.dart';
 
 class WorkInProgressScreen extends ConsumerStatefulWidget {
@@ -37,8 +39,10 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
     ref.invalidate(jobDetailProvider(widget.jobId));
     ref.invalidate(jobsListProvider);
     ref.invalidate(technicianTodayProvider);
-    ref.invalidate(jobFindingsProvider(widget.jobId));
-    ref.invalidate(jobChangeRequestsProvider(widget.jobId));
+    ref.invalidate(technicianJobProvider(widget.jobId));
+    ref.invalidate(technicianFindingsProvider(widget.jobId));
+    ref.invalidate(technicianChangeRequestsProvider(widget.jobId));
+    ref.invalidate(jobEquipmentProvider(widget.jobId));
   }
 
   void _showError(Object error) {
@@ -58,8 +62,9 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
     ).showSnackBar(SnackBar(content: Text(message)));
   }
 
-  String _jobLabel() =>
-      outboxJobLabel(ref.read(jobDetailProvider(widget.jobId)).value);
+  String _jobLabel() => outboxJobLabel(
+    ref.read(technicianJobProvider(widget.jobId)).valueOrNull?.value,
+  );
 
   /// What the screen does once a write has been through the outbox. A write
   /// that was only queued must NOT refresh the job: offline, the refresh would
@@ -441,7 +446,8 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final jobAsync = ref.watch(jobDetailProvider(widget.jobId));
+    final jobRead = ref.watch(technicianJobProvider(widget.jobId));
+    final jobAsync = jobRead.whenData((read) => read.value);
 
     return Scaffold(
       backgroundColor: AeraColors.canvas,
@@ -460,6 +466,19 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
           data: (job) => ListView(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             children: [
+              // Task 1.13c-2a: says when any of this is a saved copy.
+              StaleDataBanner(
+                reads: [
+                  jobRead.valueOrNull,
+                  ref
+                      .watch(technicianFindingsProvider(widget.jobId))
+                      .valueOrNull,
+                  ref
+                      .watch(technicianChangeRequestsProvider(widget.jobId))
+                      .valueOrNull,
+                  ref.watch(jobEquipmentProvider(widget.jobId)).valueOrNull,
+                ],
+              ),
               // Task 1.13b2: writes saved on the phone / that could not be sent.
               PendingUpdatesBanner(jobId: widget.jobId),
               AeraCard(
@@ -605,7 +624,8 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
               // JOB_FINDING_REQUIRED error at completion time.
               if (job.type == 'DIAGNOSTIC')
                 ref
-                    .watch(jobFindingsProvider(widget.jobId))
+                    .watch(technicianFindingsProvider(widget.jobId))
+                    .whenData((read) => read.value)
                     .maybeWhen(
                       data: (findings) => findings.isEmpty
                           ? Padding(
@@ -776,7 +796,8 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
 
               // Findings (Phase 6.3)
               ref
-                  .watch(jobFindingsProvider(widget.jobId))
+                  .watch(technicianFindingsProvider(widget.jobId))
+                  .whenData((read) => read.value)
                   .when(
                     loading: () => const SizedBox.shrink(),
                     error: (_, _) => const SizedBox.shrink(),
@@ -835,7 +856,8 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
 
               // Change requests (Phase 6.5)
               ref
-                  .watch(jobChangeRequestsProvider(widget.jobId))
+                  .watch(technicianChangeRequestsProvider(widget.jobId))
+                  .whenData((read) => read.value)
                   .when(
                     loading: () => const SizedBox.shrink(),
                     error: (_, _) => const SizedBox.shrink(),

@@ -289,189 +289,170 @@ class _ServicesScreenState extends ConsumerState<ServicesScreen> {
       ),
       body: SafeArea(
         child: ListView(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 12,
-                ),
-                children: [
-                  // AFTER
-                  Row(
-                    children: [
-                      const Icon(
-                        Icons.circle,
-                        size: 8,
-                        color: AeraColors.accent,
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          'STEP 03 / 04 • SERVICE OFFERINGS',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: AeraTypography.labelUpper.copyWith(
-                            color: AeraColors.accent,
-                            fontSize: 10,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text('${_selected.length} selected'),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    'Select your active services',
-                    style: AeraTypography.display.copyWith(fontSize: 26),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    'Choose only services your crew performs. Add your own offerings when the catalog does not fit.',
-                    style: AeraTypography.bodySm.copyWith(
-                      color: AeraColors.inkSoft,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          children: [
+            // AFTER
+            Row(
+              children: [
+                const Icon(Icons.circle, size: 8, color: AeraColors.accent),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'STEP 03 / 04 • SERVICE OFFERINGS',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: AeraTypography.labelUpper.copyWith(
+                      color: AeraColors.accent,
+                      fontSize: 10,
                     ),
                   ),
-                  const SizedBox(height: 16),
-                  ..._catalogue.map((option) {
-                    final selected = _selected.containsKey(option.key);
-                    return Padding(
-                      padding: const EdgeInsets.only(bottom: 9),
-                      child: AeraCard(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 14,
-                          vertical: 12,
+                ),
+                const SizedBox(width: 8),
+                Text('${_selected.length} selected'),
+              ],
+            ),
+            const SizedBox(height: 16),
+            Text(
+              'Select your active services',
+              style: AeraTypography.display.copyWith(fontSize: 26),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Choose only services your crew performs. Add your own offerings when the catalog does not fit.',
+              style: AeraTypography.bodySm.copyWith(color: AeraColors.inkSoft),
+            ),
+            const SizedBox(height: 16),
+            ..._catalogue.map((option) {
+              final selected = _selected.containsKey(option.key);
+              return Padding(
+                padding: const EdgeInsets.only(bottom: 9),
+                child: AeraCard(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 12,
+                  ),
+                  backgroundColor: selected
+                      ? AeraColors.accentSoft.withValues(alpha: 0.6)
+                      : AeraColors.surface,
+                  borderColor: selected ? AeraColors.accent : AeraColors.line,
+                  borderRadius: AeraRadii.borderMd,
+                  onTap: () => setState(() {
+                    if (selected) {
+                      _selected.remove(option.key);
+                    } else {
+                      _selected[option.key] = OnboardingService(
+                        serviceKey: option.key,
+                        name: option.name,
+                        iconKey: option.iconKey,
+                        isCustom: false,
+                      );
+                    }
+                  }),
+                  child: Row(
+                    children: [
+                      Icon(option.icon, color: AeraColors.accent),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              option.name,
+                              style: AeraTypography.h3.copyWith(fontSize: 15),
+                            ),
+                            Text(
+                              option.description,
+                              style: AeraTypography.label.copyWith(
+                                color: AeraColors.inkSoft,
+                              ),
+                            ),
+                          ],
                         ),
-                        backgroundColor: selected
-                            ? AeraColors.accentSoft.withValues(alpha: 0.6)
-                            : AeraColors.surface,
-                        borderColor: selected
-                            ? AeraColors.accent
-                            : AeraColors.line,
-                        borderRadius: AeraRadii.borderMd,
-                        onTap: () => setState(() {
-                          if (selected) {
-                            _selected.remove(option.key);
-                          } else {
+                      ),
+                      Checkbox(
+                        value: selected,
+                        onChanged: (value) => setState(() {
+                          if (value == true) {
                             _selected[option.key] = OnboardingService(
                               serviceKey: option.key,
                               name: option.name,
                               iconKey: option.iconKey,
                               isCustom: false,
                             );
+                          } else {
+                            _selected.remove(option.key);
                           }
                         }),
-                        child: Row(
-                          children: [
-                            Icon(option.icon, color: AeraColors.accent),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    option.name,
-                                    style: AeraTypography.h3.copyWith(
-                                      fontSize: 15,
-                                    ),
-                                  ),
-                                  Text(
-                                    option.description,
-                                    style: AeraTypography.label.copyWith(
-                                      color: AeraColors.inkSoft,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Checkbox(
-                              value: selected,
-                              onChanged: (value) => setState(() {
-                                if (value == true) {
-                                  _selected[option.key] = OnboardingService(
-                                    serviceKey: option.key,
-                                    name: option.name,
-                                    iconKey: option.iconKey,
-                                    isCustom: false,
-                                  );
-                                } else {
-                                  _selected.remove(option.key);
-                                }
-                              }),
-                            ),
-                          ],
-                        ),
                       ),
-                    );
-                  }),
-                  OutlinedButton.icon(
-                    onPressed: _addCustomService,
-                    icon: const Icon(Icons.add),
-                    label: const Text('Add a custom service'),
+                    ],
                   ),
-                  ..._selected.entries
-                      .where((entry) => entry.value.isCustom)
-                      .map(
-                        (entry) => ListTile(
-                          leading: Icon(
-                            _iconForKey(entry.value.iconKey),
-                            color: AeraColors.accent,
-                          ),
-                          title: Text(entry.value.name),
-                          subtitle: const Text('Custom service'),
-                          trailing: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                tooltip: 'Edit custom service',
-                                onPressed: () =>
-                                    _editCustomService(entry.key, entry.value),
-                                icon: const Icon(Icons.edit_outlined),
-                              ),
-                              IconButton(
-                                tooltip: 'Remove custom service',
-                                onPressed: () =>
-                                    setState(() => _selected.remove(entry.key)),
-                                icon: const Icon(Icons.delete_outline),
-                              ),
-                            ],
-                          ),
+                ),
+              );
+            }),
+            OutlinedButton.icon(
+              onPressed: _addCustomService,
+              icon: const Icon(Icons.add),
+              label: const Text('Add a custom service'),
+            ),
+            ..._selected.entries
+                .where((entry) => entry.value.isCustom)
+                .map(
+                  (entry) => ListTile(
+                    leading: Icon(
+                      _iconForKey(entry.value.iconKey),
+                      color: AeraColors.accent,
+                    ),
+                    title: Text(entry.value.name),
+                    subtitle: const Text('Custom service'),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: 'Edit custom service',
+                          onPressed: () =>
+                              _editCustomService(entry.key, entry.value),
+                          icon: const Icon(Icons.edit_outlined),
                         ),
-                      ),
-                  if (_error != null) ...[
-                    const SizedBox(height: 10),
-                    Text(
-                      _error!,
-                      style: AeraTypography.bodySm.copyWith(
-                        color: AeraColors.danger,
-                      ),
+                        IconButton(
+                          tooltip: 'Remove custom service',
+                          onPressed: () =>
+                              setState(() => _selected.remove(entry.key)),
+                          icon: const Icon(Icons.delete_outline),
+                        ),
+                      ],
                     ),
-                  ],
-                  if (_selected.isEmpty) ...[
-                    const SizedBox(height: 8),
-                    Text(
-                      'Select at least one service your company performs.',
-                      textAlign: TextAlign.center,
-                      style: AeraTypography.label.copyWith(
-                        color: AeraColors.inkSoft,
-                      ),
-                    ),
-                  ],
-                  const SizedBox(height: 18),
-                  AeraButton(
-                    text: _saving
-                        ? 'Saving…'
-                        : 'Continue to Team Setup (${_selected.length} selected)',
-                    icon: const Icon(
-                      Icons.arrow_forward,
-                      size: 18,
-                      color: Colors.white,
-                    ),
-                    onPressed: _saving || _selected.isEmpty
-                        ? null
-                        : _saveAndContinue,
                   ),
-                  const SizedBox(height: 20),
-                ],
+                ),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                _error!,
+                style: AeraTypography.bodySm.copyWith(color: AeraColors.danger),
               ),
+            ],
+            if (_selected.isEmpty) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Select at least one service your company performs.',
+                textAlign: TextAlign.center,
+                style: AeraTypography.label.copyWith(color: AeraColors.inkSoft),
+              ),
+            ],
+            const SizedBox(height: 18),
+            AeraButton(
+              text: _saving
+                  ? 'Saving…'
+                  : 'Continue to Team Setup (${_selected.length} selected)',
+              icon: const Icon(
+                Icons.arrow_forward,
+                size: 18,
+                color: Colors.white,
+              ),
+              onPressed: _saving || _selected.isEmpty ? null : _saveAndContinue,
+            ),
+            const SizedBox(height: 20),
+          ],
+        ),
       ),
     );
   }

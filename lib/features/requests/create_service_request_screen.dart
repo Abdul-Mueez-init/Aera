@@ -35,16 +35,24 @@ class _CreateServiceRequestScreenState
   }
 
   Future<void> _submit() async {
-    if (_customerId == null || _addressId == null ||
-        _title.text.trim().isEmpty || _description.text.trim().isEmpty) {
+    if (_customerId == null ||
+        _addressId == null ||
+        _title.text.trim().isEmpty ||
+        _description.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Complete the customer, address, title and description')),
+        const SnackBar(
+          content: Text(
+            'Complete the customer, address, title and description',
+          ),
+        ),
       );
       return;
     }
     setState(() => _saving = true);
     try {
-      final request = await ref.read(requestsRepositoryProvider).createRequest(
+      final request = await ref
+          .read(requestsRepositoryProvider)
+          .createRequest(
             CreateServiceRequestInput(
               customerId: _customerId!,
               serviceAddressId: _addressId!,
@@ -61,8 +69,9 @@ class _CreateServiceRequestScreenState
       }
     } on ApiException catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(error.message)));
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(error.message)));
       }
     } finally {
       if (mounted) setState(() => _saving = false);
@@ -75,29 +84,39 @@ class _CreateServiceRequestScreenState
     final selected = _customerId;
     final addressField = selected == null
         ? const Text('Select a customer to choose a service address')
-        : ref.watch(customerDetailProvider(selected)).when(
-            loading: () => const LinearProgressIndicator(),
-            error: (_, _) => const Text('Could not load service addresses'),
-            data: (customer) => DropdownButtonFormField<String>(
-              initialValue: _addressId,
-              decoration: const InputDecoration(labelText: 'Service address'),
-              items: customer.serviceAddresses
-                  .map((address) => DropdownMenuItem(
-                        value: address.id,
-                        child: Text(address.formatted),
-                      ))
-                  .toList(),
-              onChanged: (value) => setState(() => _addressId = value),
-            ),
-          );
+        : ref
+              .watch(customerDetailProvider(selected))
+              .when(
+                loading: () => const LinearProgressIndicator(),
+                error: (_, _) => const Text('Could not load service addresses'),
+                data: (customer) => DropdownButtonFormField<String>(
+                  initialValue: _addressId,
+                  decoration: const InputDecoration(
+                    labelText: 'Service address',
+                  ),
+                  items: customer.serviceAddresses
+                      .map(
+                        (address) => DropdownMenuItem(
+                          value: address.id,
+                          child: Text(address.formatted),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (value) => setState(() => _addressId = value),
+                ),
+              );
     return Scaffold(
       backgroundColor: AeraColors.canvas,
       appBar: AppBar(title: const Text('New Service Request')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          AeraTextField(label: 'Search customers', hintText: 'Type a name to filter…',
-            onChanged: (value) => ref.read(pickerCustomersSearchProvider.notifier).state = value),
+          AeraTextField(
+            label: 'Search customers',
+            hintText: 'Type a name to filter…',
+            onChanged: (value) =>
+                ref.read(pickerCustomersSearchProvider.notifier).state = value,
+          ),
           const SizedBox(height: 10),
           customers.when(
             loading: () => const LinearProgressIndicator(),
@@ -105,9 +124,14 @@ class _CreateServiceRequestScreenState
             data: (page) => DropdownButtonFormField<String>(
               initialValue: selected,
               decoration: const InputDecoration(labelText: 'Customer'),
-              items: page.items.map((customer) => DropdownMenuItem(
-                value: customer.id, child: Text(customer.fullName),
-              )).toList(),
+              items: page.items
+                  .map(
+                    (customer) => DropdownMenuItem(
+                      value: customer.id,
+                      child: Text(customer.fullName),
+                    ),
+                  )
+                  .toList(),
               onChanged: (value) => setState(() {
                 _customerId = value;
                 _addressId = null;
@@ -121,8 +145,11 @@ class _CreateServiceRequestScreenState
           const SizedBox(height: 12),
           AeraTextField(label: 'Service category', controller: _category),
           const SizedBox(height: 12),
-          AeraTextField(label: 'What needs attention?', controller: _description,
-            maxLines: 5),
+          AeraTextField(
+            label: 'What needs attention?',
+            controller: _description,
+            maxLines: 5,
+          ),
           const SizedBox(height: 12),
           DropdownButtonFormField<String>(
             initialValue: _priority,
@@ -145,8 +172,11 @@ class _CreateServiceRequestScreenState
           FilledButton(
             onPressed: _saving ? null : _submit,
             child: _saving
-                ? const SizedBox(height: 18, width: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2))
+                ? const SizedBox(
+                    height: 18,
+                    width: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
                 : const Text('Create request'),
           ),
         ],

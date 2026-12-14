@@ -8,10 +8,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _MockJobsRepository extends JobsRepository {
-  _MockJobsRepository({
-    required this.job,
-    required this.technicians,
-  }) : super(ApiClient());
+  _MockJobsRepository({required this.job, required this.technicians})
+    : super(ApiClient());
 
   final Job job;
   final List<Technician> technicians;
@@ -80,95 +78,100 @@ void main() {
     lastName: 'Vance',
   );
 
-  testWidgets('Area L #3: scheduling without selecting technician shows clear error', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(1080, 2400);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(() {
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
-    });
+  testWidgets(
+    'Area L #3: scheduling without selecting technician shows clear error',
+    (tester) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
 
-    final mockRepo = _MockJobsRepository(
-      job: testJob,
-      technicians: [testTech],
-    );
+      final mockRepo = _MockJobsRepository(
+        job: testJob,
+        technicians: [testTech],
+      );
 
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          jobsRepositoryProvider.overrideWithValue(mockRepo),
-          jobDetailProvider('job-123').overrideWith((ref) => Future.value(testJob)),
-          techniciansProvider.overrideWith((ref) => Future.value([testTech])),
-        ],
-        child: const MaterialApp(
-          home: ScheduleJobScreen(jobId: 'job-123'),
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            jobsRepositoryProvider.overrideWithValue(mockRepo),
+            jobDetailProvider(
+              'job-123',
+            ).overrideWith((ref) => Future.value(testJob)),
+            techniciansProvider.overrideWith((ref) => Future.value([testTech])),
+          ],
+          child: const MaterialApp(home: ScheduleJobScreen(jobId: 'job-123')),
         ),
-      ),
-    );
+      );
 
-    await tester.pumpAndSettle();
+      await tester.pumpAndSettle();
 
-    // Verify screen rendered
-    expect(find.text('Schedule Dispatch'), findsOneWidget);
-    final buttonFinder = find.text('Confirm Dispatch & Alert Crew');
-    expect(buttonFinder, findsOneWidget);
+      // Verify screen rendered
+      expect(find.text('Schedule Dispatch'), findsOneWidget);
+      final buttonFinder = find.text('Confirm Dispatch & Alert Crew');
+      expect(buttonFinder, findsOneWidget);
 
-    // Tap confirm without selecting technician
-    await tester.tap(buttonFinder);
-    await tester.pumpAndSettle();
+      // Tap confirm without selecting technician
+      await tester.tap(buttonFinder);
+      await tester.pumpAndSettle();
 
-    // Clear snackbar message shown
-    expect(find.text('Select a technician before dispatching'), findsOneWidget);
-    expect(mockRepo.assignCalled, isFalse);
-    expect(mockRepo.scheduleCalled, isFalse);
-  });
+      // Clear snackbar message shown
+      expect(
+        find.text('Select a technician before dispatching'),
+        findsOneWidget,
+      );
+      expect(mockRepo.assignCalled, isFalse);
+      expect(mockRepo.scheduleCalled, isFalse);
+    },
+  );
 
-  testWidgets('Area L #3: selecting technician assigns AND schedules without error', (
-    tester,
-  ) async {
-    tester.view.physicalSize = const Size(1080, 2400);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(() {
-      tester.view.resetPhysicalSize();
-      tester.view.resetDevicePixelRatio();
-    });
+  testWidgets(
+    'Area L #3: selecting technician assigns AND schedules without error',
+    (tester) async {
+      tester.view.physicalSize = const Size(1080, 2400);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
 
-    final mockRepo = _MockJobsRepository(
-      job: testJob,
-      technicians: [testTech],
-    );
+      final mockRepo = _MockJobsRepository(
+        job: testJob,
+        technicians: [testTech],
+      );
 
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          jobsRepositoryProvider.overrideWithValue(mockRepo),
-          jobDetailProvider('job-123').overrideWith((ref) => Future.value(testJob)),
-          techniciansProvider.overrideWith((ref) => Future.value([testTech])),
-        ],
-        child: const MaterialApp(
-          home: ScheduleJobScreen(jobId: 'job-123'),
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            jobsRepositoryProvider.overrideWithValue(mockRepo),
+            jobDetailProvider(
+              'job-123',
+            ).overrideWith((ref) => Future.value(testJob)),
+            techniciansProvider.overrideWith((ref) => Future.value([testTech])),
+          ],
+          child: const MaterialApp(home: ScheduleJobScreen(jobId: 'job-123')),
         ),
-      ),
-    );
+      );
 
-    await tester.pumpAndSettle();
+      await tester.pumpAndSettle();
 
-    // Select the technician
-    final techFinder = find.text('Bob Vance');
-    expect(techFinder, findsOneWidget);
-    await tester.tap(techFinder);
-    await tester.pumpAndSettle();
+      // Select the technician
+      final techFinder = find.text('Bob Vance');
+      expect(techFinder, findsOneWidget);
+      await tester.tap(techFinder);
+      await tester.pumpAndSettle();
 
-    // Tap Confirm
-    final buttonFinder = find.text('Confirm Dispatch & Alert Crew');
-    await tester.tap(buttonFinder);
-    await tester.pumpAndSettle();
+      // Tap Confirm
+      final buttonFinder = find.text('Confirm Dispatch & Alert Crew');
+      await tester.tap(buttonFinder);
+      await tester.pumpAndSettle();
 
-    // Both assign and schedule were called in order
-    expect(mockRepo.assignCalled, isTrue);
-    expect(mockRepo.assignedTechId, 'tech-99');
-    expect(mockRepo.scheduleCalled, isTrue);
-  });
+      // Both assign and schedule were called in order
+      expect(mockRepo.assignCalled, isTrue);
+      expect(mockRepo.assignedTechId, 'tech-99');
+      expect(mockRepo.scheduleCalled, isTrue);
+    },
+  );
 }

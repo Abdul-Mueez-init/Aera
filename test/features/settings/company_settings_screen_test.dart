@@ -15,7 +15,8 @@ class _FakeCompanyRepository extends CompanyRepository {
 
   @override
   Future<Company> getCurrentCompany() async {
-    final result = _results[calls < _results.length ? calls : _results.length - 1];
+    final result =
+        _results[calls < _results.length ? calls : _results.length - 1];
     calls++;
     if (result is Company) return result;
     throw result;

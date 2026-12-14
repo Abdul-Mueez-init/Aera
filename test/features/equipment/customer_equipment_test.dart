@@ -126,45 +126,53 @@ void main() {
     });
   });
 
-  test('listForCustomer filters by customer and reads items and total', () async {
-    late http.Request captured;
-    final mock = MockClient((request) async {
-      captured = request;
-      return http.Response(
-        jsonEncode({
-          'data': {
-            'items': [
-              {
-                'id': 'eq-1',
-                'serviceAddressId': 'addr-1',
-                'serviceAddressLabel': 'Home',
-                'type': 'AC unit',
-                'make': 'Carrier',
-                'model': 'X1',
+  test(
+    'listForCustomer filters by customer and reads items and total',
+    () async {
+      late http.Request captured;
+      final mock = MockClient((request) async {
+        captured = request;
+        return http.Response(
+          jsonEncode({
+            'data': {
+              'items': [
+                {
+                  'id': 'eq-1',
+                  'serviceAddressId': 'addr-1',
+                  'serviceAddressLabel': 'Home',
+                  'type': 'AC unit',
+                  'make': 'Carrier',
+                  'model': 'X1',
+                },
+              ],
+              'meta': {
+                'page': 1,
+                'pageSize': 100,
+                'total': 101,
+                'pageCount': 2,
               },
-            ],
-            'meta': {'page': 1, 'pageSize': 100, 'total': 101, 'pageCount': 2},
-          },
-        }),
-        200,
-        headers: {'content-type': 'application/json'},
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      final repo = EquipmentRepository(
+        ApiClient(baseUrl: 'http://test.local', client: mock),
       );
-    });
-    final repo = EquipmentRepository(
-      ApiClient(baseUrl: 'http://test.local', client: mock),
-    );
 
-    final result = await repo.listForCustomer('cust-1');
+      final result = await repo.listForCustomer('cust-1');
 
-    expect(captured.url.path, '/api/v1/equipment');
-    expect(captured.url.queryParameters, {
-      'customerId': 'cust-1',
-      'pageSize': '100',
-    });
-    expect(result.total, 101);
-    expect(result.units.single.serviceAddressLabel, 'Home');
-    expect(result.units.single.serviceAddressId, 'addr-1');
-  });
+      expect(captured.url.path, '/api/v1/equipment');
+      expect(captured.url.queryParameters, {
+        'customerId': 'cust-1',
+        'pageSize': '100',
+      });
+      expect(result.total, 101);
+      expect(result.units.single.serviceAddressLabel, 'Home');
+      expect(result.units.single.serviceAddressId, 'addr-1');
+    },
+  );
 
   group('CustomerEquipmentSection', () {
     testWidgets('lists units under their address with age and marker', (

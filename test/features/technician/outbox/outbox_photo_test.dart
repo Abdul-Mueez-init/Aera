@@ -173,100 +173,104 @@ void main() {
       expect(store.data['user1_co1']!.single.key, item.key);
     });
 
-    test('a server answer on a direct send is rethrown and the copy removed',
-        () async {
-      sender.presignError = StateError('rejected somehow');
-      final outbox = await make();
+    test(
+      'a server answer on a direct send is rethrown and the copy removed',
+      () async {
+        sender.presignError = StateError('rejected somehow');
+        final outbox = await make();
 
-      // An unknown error is "retry later": rethrown, nothing stays queued.
-      await expectLater(submitPhoto(outbox), throwsStateError);
+        // An unknown error is "retry later": rethrown, nothing stays queued.
+        await expectLater(submitPhoto(outbox), throwsStateError);
 
-      expect(outbox.state.items, isEmpty);
-      expect(files.files, isEmpty);
-    });
+        expect(outbox.state.items, isEmpty);
+        expect(files.files, isEmpty);
+      },
+    );
   });
 
   group('photo sync', () {
-    test('reconnect: presign, upload, confirm with the item key; copy deleted',
-        () async {
-      sender.presignError = _offline;
-      final outbox = await make();
-      await submitPhoto(outbox);
-      final key = outbox.state.items.single.key;
-
-      sender.presignError = null;
-      await outbox.drain();
-
-      expect(sender.calls, ['presign', 'presign', 'upload', 'confirm']);
-      expect(sender.confirmKeys, [key]);
-      expect(outbox.state.items, isEmpty);
-      expect(files.files, isEmpty);
-    });
-
     test(
-      'confirm with no answer: replayed with the same key and the same '
-      'object key, without uploading again',
+      'reconnect: presign, upload, confirm with the item key; copy deleted',
       () async {
-        sender.confirmError = _offline;
+        sender.presignError = _offline;
         final outbox = await make();
+        await submitPhoto(outbox);
+        final key = outbox.state.items.single.key;
 
-        final first = await submitPhoto(outbox);
-        expect(first, isA<OutboxQueued>());
-        final queued = outbox.state.items.single;
-        expect(queued.photo!.objectKey, 'tenant/job-1/photo-1.jpg');
-        expect(files.files, hasLength(1), reason: 'copy stays until confirmed');
-
-        sender.confirmError = null;
+        sender.presignError = null;
         await outbox.drain();
 
-        expect(sender.calls, ['presign', 'upload', 'confirm', 'confirm']);
-        expect(sender.confirmKeys, [queued.key, queued.key]);
-        expect(sender.confirmObjectKeys, [
-          'tenant/job-1/photo-1.jpg',
-          'tenant/job-1/photo-1.jpg',
-        ]);
+        expect(sender.calls, ['presign', 'presign', 'upload', 'confirm']);
+        expect(sender.confirmKeys, [key]);
         expect(outbox.state.items, isEmpty);
         expect(files.files, isEmpty);
       },
     );
 
-    test('copy gone at sync: marked failed, nothing sent, Discard clears it',
-        () async {
-      sender.presignError = _offline;
+    test('confirm with no answer: replayed with the same key and the same '
+        'object key, without uploading again', () async {
+      sender.confirmError = _offline;
       final outbox = await make();
-      await submitPhoto(outbox);
-      files.files.clear();
 
-      sender.presignError = null;
+      final first = await submitPhoto(outbox);
+      expect(first, isA<OutboxQueued>());
+      final queued = outbox.state.items.single;
+      expect(queued.photo!.objectKey, 'tenant/job-1/photo-1.jpg');
+      expect(files.files, hasLength(1), reason: 'copy stays until confirmed');
+
+      sender.confirmError = null;
       await outbox.drain();
 
-      final item = outbox.state.items.single;
-      expect(item.isFailed, isTrue);
-      expect(item.failureReason, OutboxFailureReason.fileMissing);
-      // Only the first, offline attempt reached the server.
-      expect(sender.calls, ['presign']);
-
-      expect(await outbox.discard(item.key), isTrue);
+      expect(sender.calls, ['presign', 'upload', 'confirm', 'confirm']);
+      expect(sender.confirmKeys, [queued.key, queued.key]);
+      expect(sender.confirmObjectKeys, [
+        'tenant/job-1/photo-1.jpg',
+        'tenant/job-1/photo-1.jpg',
+      ]);
       expect(outbox.state.items, isEmpty);
+      expect(files.files, isEmpty);
     });
 
-    test('a photo queues behind earlier waiting writes for the same job',
-        () async {
-      sender.presignError = _offline;
-      final outbox = await make();
-      await submitPhoto(outbox);
-      sender.calls.clear();
+    test(
+      'copy gone at sync: marked failed, nothing sent, Discard clears it',
+      () async {
+        sender.presignError = _offline;
+        final outbox = await make();
+        await submitPhoto(outbox);
+        files.files.clear();
 
-      // Second photo while the first still waits: it must not jump the queue.
-      final second = await submitPhoto(outbox);
+        sender.presignError = null;
+        await outbox.drain();
 
-      expect(second, isA<OutboxQueued>());
-      expect(outbox.state.pendingForJob('job-1'), hasLength(2));
-      // The replay stopped at the first photo (still offline).
-      expect(sender.calls, ['presign']);
-    });
+        final item = outbox.state.items.single;
+        expect(item.isFailed, isTrue);
+        expect(item.failureReason, OutboxFailureReason.fileMissing);
+        // Only the first, offline attempt reached the server.
+        expect(sender.calls, ['presign']);
+
+        expect(await outbox.discard(item.key), isTrue);
+        expect(outbox.state.items, isEmpty);
+      },
+    );
+
+    test(
+      'a photo queues behind earlier waiting writes for the same job',
+      () async {
+        sender.presignError = _offline;
+        final outbox = await make();
+        await submitPhoto(outbox);
+        sender.calls.clear();
+
+        // Second photo while the first still waits: it must not jump the queue.
+        final second = await submitPhoto(outbox);
+
+        expect(second, isA<OutboxQueued>());
+        expect(outbox.state.pendingForJob('job-1'), hasLength(2));
+        // The replay stopped at the first photo (still offline).
+        expect(sender.calls, ['presign']);
+      },
+    );
   });
-
 
   group('nameplate dependency (task 1.13b3b)', () {
     /// Plain writes the fake server accepted, in order.
@@ -309,45 +313,42 @@ void main() {
       nameplatePhotoItemKey: queuedPhotoKey,
     );
 
-    test(
-      'offline photo then unit: both queue, unit sends after the photo '
-      'confirms, with its storage key filled in',
-      () async {
-        sender.presignError = _offline;
-        final (:outbox, :writes) = await makeWrites();
+    test('offline photo then unit: both queue, unit sends after the photo '
+        'confirms, with its storage key filled in', () async {
+      sender.presignError = _offline;
+      final (:outbox, :writes) = await makeWrites();
 
-        final photo = await queueNameplate(writes);
-        expect(photo, isA<OutboxQueued>());
-        final photoKey = (photo as OutboxQueued).item.key;
+      final photo = await queueNameplate(writes);
+      expect(photo, isA<OutboxQueued>());
+      final photoKey = (photo as OutboxQueued).item.key;
 
-        final unit = await saveUnit(writes, queuedPhotoKey: photoKey);
-        expect(unit, isA<OutboxQueued>());
-        expect(
-          [for (final i in outbox.state.pending) i.kind],
-          ['photo', 'equipment'],
-        );
-        final queuedUnit = outbox.state.pending.last;
-        expect(queuedUnit.nameplatePhotoItemKey, photoKey);
-        expect(queuedUnit.body.containsKey('nameplatePhotoKey'), isFalse);
-        expect(accepted, isEmpty);
+      final unit = await saveUnit(writes, queuedPhotoKey: photoKey);
+      expect(unit, isA<OutboxQueued>());
+      expect(
+        [for (final i in outbox.state.pending) i.kind],
+        ['photo', 'equipment'],
+      );
+      final queuedUnit = outbox.state.pending.last;
+      expect(queuedUnit.nameplatePhotoItemKey, photoKey);
+      expect(queuedUnit.body.containsKey('nameplatePhotoKey'), isFalse);
+      expect(accepted, isEmpty);
 
-        // Signal returns: photo confirms first, then the unit goes out
-        // carrying the confirmed storage key.
-        sender.presignError = null;
-        serverOnline = true;
-        await outbox.drain();
+      // Signal returns: photo confirms first, then the unit goes out
+      // carrying the confirmed storage key.
+      sender.presignError = null;
+      serverOnline = true;
+      await outbox.drain();
 
-        expect(sender.calls, contains('confirm'));
-        expect(accepted, hasLength(1));
-        expect(accepted.single.kind, 'equipment');
-        expect(
-          accepted.single.body['nameplatePhotoKey'],
-          'tenant/job-1/photo-1.jpg',
-        );
-        expect(accepted.single.nameplatePhotoItemKey, isNull);
-        expect(outbox.state.items, isEmpty);
-      },
-    );
+      expect(sender.calls, contains('confirm'));
+      expect(accepted, hasLength(1));
+      expect(accepted.single.kind, 'equipment');
+      expect(
+        accepted.single.body['nameplatePhotoKey'],
+        'tenant/job-1/photo-1.jpg',
+      );
+      expect(accepted.single.nameplatePhotoItemKey, isNull);
+      expect(outbox.state.items, isEmpty);
+    });
 
     test(
       'photo copy gone at sync: unit is marked failed and never sent',
@@ -366,10 +367,7 @@ void main() {
         final failed = outbox.state.failed;
         expect(failed, hasLength(2));
         expect(failed.first.failureReason, OutboxFailureReason.fileMissing);
-        expect(
-          failed.last.failureReason,
-          OutboxFailureReason.dependencyFailed,
-        );
+        expect(failed.last.failureReason, OutboxFailureReason.dependencyFailed);
         expect(failed.last.kind, 'equipment');
       },
     );
@@ -396,29 +394,26 @@ void main() {
       },
     );
 
-    test(
-      'photo already failed when the unit is saved: unit fails at once, '
-      'nothing is sent',
-      () async {
-        sender.presignError = _offline;
-        final (:outbox, :writes) = await makeWrites();
-        final photo = await queueNameplate(writes) as OutboxQueued;
-        files.files.clear();
-        sender.presignError = null;
-        serverOnline = true;
-        await outbox.drain();
-        expect(outbox.state.failed, hasLength(1));
+    test('photo already failed when the unit is saved: unit fails at once, '
+        'nothing is sent', () async {
+      sender.presignError = _offline;
+      final (:outbox, :writes) = await makeWrites();
+      final photo = await queueNameplate(writes) as OutboxQueued;
+      files.files.clear();
+      sender.presignError = null;
+      serverOnline = true;
+      await outbox.drain();
+      expect(outbox.state.failed, hasLength(1));
 
-        final unit = await saveUnit(writes, queuedPhotoKey: photo.item.key);
+      final unit = await saveUnit(writes, queuedPhotoKey: photo.item.key);
 
-        expect(unit, isA<OutboxFailed>());
-        expect(
-          (unit as OutboxFailed).item.failureReason,
-          OutboxFailureReason.dependencyFailed,
-        );
-        expect(accepted, isEmpty);
-      },
-    );
+      expect(unit, isA<OutboxFailed>());
+      expect(
+        (unit as OutboxFailed).item.failureReason,
+        OutboxFailureReason.dependencyFailed,
+      );
+      expect(accepted, isEmpty);
+    });
 
     test('online photo: the confirmed storage key comes back', () async {
       final (:outbox, :writes) = await makeWrites();
@@ -427,10 +422,7 @@ void main() {
       final photo = await queueNameplate(writes);
 
       expect(photo, isA<OutboxSent>());
-      expect(
-        (photo as OutboxSent).response,
-        'tenant/job-1/photo-1.jpg',
-      );
+      expect((photo as OutboxSent).response, 'tenant/job-1/photo-1.jpg');
       expect(outbox.state.items, isEmpty);
     });
 
@@ -475,14 +467,16 @@ void main() {
       'failureCode': null,
     };
 
-    test('an item saved before photos existed still loads, as a plain write',
-        () {
-      final item = OutboxItem.tryParse(oldFormat());
+    test(
+      'an item saved before photos existed still loads, as a plain write',
+      () {
+        final item = OutboxItem.tryParse(oldFormat());
 
-      expect(item, isNotNull);
-      expect(item!.photo, isNull);
-      expect(item.kind, 'note');
-    });
+        expect(item, isNotNull);
+        expect(item!.photo, isNull);
+        expect(item.kind, 'note');
+      },
+    );
 
     test('a photo item survives save and load', () {
       final original = OutboxItem(
@@ -516,12 +510,14 @@ void main() {
       expect(loaded.photo!.objectKey, 'tenant/job-1/x.jpg');
     });
 
-    test('an unreadable photo part drops the item instead of sending it plain',
-        () {
-      final json = oldFormat()..['photo'] = {'fileName': ''};
+    test(
+      'an unreadable photo part drops the item instead of sending it plain',
+      () {
+        final json = oldFormat()..['photo'] = {'fileName': ''};
 
-      expect(OutboxItem.tryParse(json), isNull);
-    });
+        expect(OutboxItem.tryParse(json), isNull);
+      },
+    );
 
     test('the confirm body matches the online confirmPhoto call', () {
       const photo = OutboxPhoto(

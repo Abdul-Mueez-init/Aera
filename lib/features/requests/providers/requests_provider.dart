@@ -30,17 +30,17 @@ class RequestsQuery {
     bool clearPriority = false,
     bool clearInspection = false,
     bool clearAging = false,
-  }) =>
-      RequestsQuery(
-        page: page ?? this.page,
-        pageSize: pageSize,
-        status: clearStatus ? null : status ?? this.status,
-        priority: clearPriority ? null : priority ?? this.priority,
-        requiresInspection:
-            clearInspection ? null : requiresInspection ?? this.requiresInspection,
-        aging: clearAging ? null : aging ?? this.aging,
-        search: search ?? this.search,
-      );
+  }) => RequestsQuery(
+    page: page ?? this.page,
+    pageSize: pageSize,
+    status: clearStatus ? null : status ?? this.status,
+    priority: clearPriority ? null : priority ?? this.priority,
+    requiresInspection: clearInspection
+        ? null
+        : requiresInspection ?? this.requiresInspection,
+    aging: clearAging ? null : aging ?? this.aging,
+    search: search ?? this.search,
+  );
 
   @override
   bool operator ==(Object other) =>
@@ -57,12 +57,15 @@ class RequestsQuery {
       Object.hash(page, status, priority, requiresInspection, aging, search);
 }
 
-final requestsQueryProvider =
-    StateProvider<RequestsQuery>((ref) => const RequestsQuery());
+final requestsQueryProvider = StateProvider<RequestsQuery>(
+  (ref) => const RequestsQuery(),
+);
 
 final requestsListProvider = FutureProvider<PaginatedServiceRequests>((ref) {
   final query = ref.watch(requestsQueryProvider);
-  return ref.watch(requestsRepositoryProvider).listRequests(
+  return ref
+      .watch(requestsRepositoryProvider)
+      .listRequests(
         page: query.page,
         pageSize: query.pageSize,
         status: query.status,
@@ -73,17 +76,19 @@ final requestsListProvider = FutureProvider<PaginatedServiceRequests>((ref) {
       );
 });
 
-final requestDetailProvider =
-    FutureProvider.family<ServiceRequest, String>((ref, id) {
+final requestDetailProvider = FutureProvider.family<ServiceRequest, String>((
+  ref,
+  id,
+) {
   return ref.watch(requestsRepositoryProvider).getRequest(id);
 });
 
 final requestMediaProvider =
     FutureProvider.family<List<ServiceRequestAttachment>, String>((ref, id) {
-  return ref.watch(requestsRepositoryProvider).listRequestMedia(id);
-});
+      return ref.watch(requestsRepositoryProvider).listRequestMedia(id);
+    });
 
 final requestMessagesProvider =
     FutureProvider.family<List<ServiceRequestMessage>, String>((ref, id) {
-  return ref.watch(requestsRepositoryProvider).listRequestMessages(id);
-});
+      return ref.watch(requestsRepositoryProvider).listRequestMessages(id);
+    });

@@ -29,7 +29,9 @@ final dashboardAlertsProvider = FutureProvider.autoDispose<DashboardAlerts>((
 final companyLogoUrlProvider = FutureProvider.autoDispose<String?>((ref) async {
   final client = ref.watch(apiClientProvider);
   try {
-    final res = await client.get('/api/v1/companies/current/logo') as Map<String, dynamic>;
+    final res =
+        await client.get('/api/v1/companies/current/logo')
+            as Map<String, dynamic>;
     final data = res['data'] as Map<String, dynamic>?;
     return data?['logoUrl'] as String?;
   } catch (_) {

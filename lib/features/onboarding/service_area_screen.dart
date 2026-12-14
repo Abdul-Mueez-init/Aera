@@ -528,330 +528,316 @@ class _ServiceAreaScreenState extends ConsumerState<ServiceAreaScreen> {
       ),
       body: SafeArea(
         child: ListView(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 20,
-                  vertical: 12,
+          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+          children: [
+            Row(
+              children: [
+                const Icon(Icons.circle, size: 8, color: AeraColors.accent),
+                const SizedBox(width: 8),
+                Text(
+                  'STEP 02 / 04 • SERVICE TERRITORY',
+                  style: AeraTypography.labelUpper.copyWith(
+                    color: AeraColors.accent,
+                    fontSize: 10,
+                  ),
                 ),
+                const Spacer(),
+                const Text('2 of 4'),
+              ],
+            ),
+            const SizedBox(height: 14),
+            Text(
+              'Define your service territory',
+              style: AeraTypography.display.copyWith(fontSize: 26),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Use your device location or type an address. The map pin and address stay in sync, then pick nearby neighborhoods or add your own areas.',
+              style: AeraTypography.bodySm.copyWith(color: AeraColors.inkSoft),
+            ),
+            const SizedBox(height: 16),
+            AeraCard(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Dispatch headquarters',
+                    style: AeraTypography.label.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: _addressController,
+                    focusNode: _focusNode,
+                    textInputAction: TextInputAction.search,
+                    onSubmitted: (_) => _searchAddress(),
+                    onChanged: (_) => setState(() {}),
+                    decoration: InputDecoration(
+                      hintText: _resolvingAddress
+                          ? 'Resolving address…'
+                          : 'Type an address, city, or place',
+                      border: const OutlineInputBorder(),
+                      suffixIcon: IconButton(
+                        onPressed: _searching || _resolvingAddress
+                            ? null
+                            : _searchAddress,
+                        icon: _searching || _resolvingAddress
+                            ? _spinner()
+                            : const Icon(Icons.search),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  OutlinedButton.icon(
+                    onPressed: _searching || _resolvingAddress
+                        ? null
+                        : _useCurrentLocation,
+                    icon: _searching
+                        ? _spinner()
+                        : const Icon(Icons.my_location),
+                    label: const Text('Use this device location'),
+                  ),
+                  const SizedBox(height: 8),
+                  if (hasLocation)
+                    _buildMap(point!)
+                  else
+                    Container(
+                      height: 120,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: AeraColors.surfaceSubtle,
+                        borderRadius: AeraRadii.borderMd,
+                      ),
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Text(
+                          'Type an address or use device location to place the headquarters pin.',
+                          style: AeraTypography.bodySm.copyWith(
+                            color: AeraColors.inkSoft,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ),
+                  if (hasLocation) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'Pin: ${_latitude!.toStringAsFixed(5)}, ${_longitude!.toStringAsFixed(5)} — tap the map to move the pin.',
+                      style: AeraTypography.label.copyWith(
+                        color: AeraColors.inkSoft,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            AeraCard(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Row(
                     children: [
-                      const Icon(
-                        Icons.circle,
-                        size: 8,
-                        color: AeraColors.accent,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        'STEP 02 / 04 • SERVICE TERRITORY',
-                        style: AeraTypography.labelUpper.copyWith(
-                          color: AeraColors.accent,
-                          fontSize: 10,
+                      Expanded(
+                        child: Text(
+                          'Maximum response radius',
+                          style: AeraTypography.label.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
                         ),
                       ),
-                      const Spacer(),
-                      const Text('2 of 4'),
+                      Text(
+                        '$_radiusKm km',
+                        style: AeraTypography.h3.copyWith(
+                          color: AeraColors.accent,
+                        ),
+                      ),
                     ],
                   ),
-                  const SizedBox(height: 14),
+                  Slider(
+                    value: _radiusKm.toDouble(),
+                    min: 10,
+                    max: 50,
+                    divisions: 40,
+                    activeColor: AeraColors.accent,
+                    onChanged: (value) => setState(() {
+                      _zoneSearchGeneration++;
+                      _radiusKm = value.round();
+                      _zonesStale = true;
+                      _zonesLoaded = false;
+                      _zones = [];
+                      _selectedZoneIds.clear();
+                    }),
+                    onChangeEnd: (_) {
+                      if (_latitude != null && _longitude != null) {
+                        _findZones();
+                      }
+                    },
+                  ),
+                  const SizedBox(height: 4),
+                  OutlinedButton.icon(
+                    onPressed: _loadingZones || !hasLocation
+                        ? null
+                        : _findZones,
+                    icon: _loadingZones
+                        ? _spinner()
+                        : const Icon(Icons.travel_explore),
+                    label: Text(
+                      _loadingZones
+                          ? 'Finding neighborhoods…'
+                          : 'Find neighborhoods',
+                    ),
+                  ),
+                  if (_zoneNotice != null) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      _zoneNotice!,
+                      style: AeraTypography.bodySm.copyWith(
+                        color: AeraColors.inkSoft,
+                      ),
+                    ),
+                  ],
+                  if (_zones.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'Select nearby neighborhoods',
+                      style: AeraTypography.label.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    // AeraCard paints an opaque DecoratedBox; ListTile
+                    // needs a Material between it and the card so its
+                    // background and ink splashes remain visible.
+                    Material(
+                      type: MaterialType.transparency,
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          ..._zones.map(
+                            (zone) => CheckboxListTile(
+                              value: _selectedZoneIds.contains(zone.placeId),
+                              contentPadding: EdgeInsets.zero,
+                              controlAffinity: ListTileControlAffinity.leading,
+                              title: Text(zone.name),
+                              onChanged: (selected) => setState(() {
+                                if (selected == true) {
+                                  _selectedZoneIds.add(zone.placeId);
+                                } else {
+                                  _selectedZoneIds.remove(zone.placeId);
+                                }
+                              }),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                  if (_zonesStale &&
+                      _zones.isEmpty &&
+                      hasLocation &&
+                      !_loadingZones)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Text(
+                        'Location or radius changed. Find neighborhoods again, or use custom areas.',
+                        style: AeraTypography.label.copyWith(
+                          color: AeraColors.inkSoft,
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 16),
                   Text(
-                    'Define your service territory',
-                    style: AeraTypography.display.copyWith(fontSize: 26),
+                    'Custom areas',
+                    style: AeraTypography.label.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Use your device location or type an address. The map pin and address stay in sync, then pick nearby neighborhoods or add your own areas.',
+                    'Add a neighborhood, district or landmark that is not listed above.',
                     style: AeraTypography.bodySm.copyWith(
                       color: AeraColors.inkSoft,
                     ),
                   ),
-                  const SizedBox(height: 16),
-                  AeraCard(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _customZoneController,
+                          textInputAction: TextInputAction.done,
+                          textCapitalization: TextCapitalization.words,
+                          maxLength: 80,
+                          onSubmitted: (_) => _addCustomZone(),
+                          decoration: const InputDecoration(
+                            hintText: 'e.g. Clifton Block 5',
+                            counterText: '',
+                            border: OutlineInputBorder(),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      IconButton.filled(
+                        onPressed: _addCustomZone,
+                        icon: const Icon(Icons.add),
+                        tooltip: 'Add custom area',
+                      ),
+                    ],
+                  ),
+                  if (_customZones.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
                       children: [
-                        Text(
-                          'Dispatch headquarters',
-                          style: AeraTypography.label.copyWith(
-                            fontWeight: FontWeight.w700,
+                        for (final name in _customZones)
+                          InputChip(
+                            label: Text(name),
+                            onDeleted: () =>
+                                setState(() => _customZones.remove(name)),
                           ),
-                        ),
-                        const SizedBox(height: 8),
-                        TextField(
-                          controller: _addressController,
-                          focusNode: _focusNode,
-                          textInputAction: TextInputAction.search,
-                          onSubmitted: (_) => _searchAddress(),
-                          onChanged: (_) => setState(() {}),
-                          decoration: InputDecoration(
-                            hintText: _resolvingAddress
-                                ? 'Resolving address…'
-                                : 'Type an address, city, or place',
-                            border: const OutlineInputBorder(),
-                            suffixIcon: IconButton(
-                              onPressed: _searching || _resolvingAddress
-                                  ? null
-                                  : _searchAddress,
-                              icon: _searching || _resolvingAddress
-                                  ? _spinner()
-                                  : const Icon(Icons.search),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        OutlinedButton.icon(
-                          onPressed: _searching || _resolvingAddress
-                              ? null
-                              : _useCurrentLocation,
-                          icon: _searching
-                              ? _spinner()
-                              : const Icon(Icons.my_location),
-                          label: const Text('Use this device location'),
-                        ),
-                        const SizedBox(height: 8),
-                        if (hasLocation)
-                          _buildMap(point!)
-                        else
-                          Container(
-                            height: 120,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: AeraColors.surfaceSubtle,
-                              borderRadius: AeraRadii.borderMd,
-                            ),
-                            child: Padding(
-                              padding: const EdgeInsets.all(12),
-                              child: Text(
-                                'Type an address or use device location to place the headquarters pin.',
-                                style: AeraTypography.bodySm.copyWith(
-                                  color: AeraColors.inkSoft,
-                                ),
-                                textAlign: TextAlign.center,
-                              ),
-                            ),
-                          ),
-                        if (hasLocation) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            'Pin: ${_latitude!.toStringAsFixed(5)}, ${_longitude!.toStringAsFixed(5)} — tap the map to move the pin.',
-                            style: AeraTypography.label.copyWith(
-                              color: AeraColors.inkSoft,
-                            ),
-                          ),
-                        ],
                       ],
                     ),
-                  ),
-                  const SizedBox(height: 14),
-                  AeraCard(
-                    padding: const EdgeInsets.all(14),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                'Maximum response radius',
-                                style: AeraTypography.label.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ),
-                            Text(
-                              '$_radiusKm km',
-                              style: AeraTypography.h3.copyWith(
-                                color: AeraColors.accent,
-                              ),
-                            ),
-                          ],
-                        ),
-                        Slider(
-                          value: _radiusKm.toDouble(),
-                          min: 10,
-                          max: 50,
-                          divisions: 40,
-                          activeColor: AeraColors.accent,
-                          onChanged: (value) => setState(() {
-                            _zoneSearchGeneration++;
-                            _radiusKm = value.round();
-                            _zonesStale = true;
-                            _zonesLoaded = false;
-                            _zones = [];
-                            _selectedZoneIds.clear();
-                          }),
-                          onChangeEnd: (_) {
-                            if (_latitude != null && _longitude != null) {
-                              _findZones();
-                            }
-                          },
-                        ),
-                        const SizedBox(height: 4),
-                        OutlinedButton.icon(
-                          onPressed: _loadingZones || !hasLocation
-                              ? null
-                              : _findZones,
-                          icon: _loadingZones
-                              ? _spinner()
-                              : const Icon(Icons.travel_explore),
-                          label: Text(
-                            _loadingZones
-                                ? 'Finding neighborhoods…'
-                                : 'Find neighborhoods',
-                          ),
-                        ),
-                        if (_zoneNotice != null) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            _zoneNotice!,
-                            style: AeraTypography.bodySm.copyWith(
-                              color: AeraColors.inkSoft,
-                            ),
-                          ),
-                        ],
-                        if (_zones.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            'Select nearby neighborhoods',
-                            style: AeraTypography.label.copyWith(
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          // AeraCard paints an opaque DecoratedBox; ListTile
-                          // needs a Material between it and the card so its
-                          // background and ink splashes remain visible.
-                          Material(
-                            type: MaterialType.transparency,
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                ..._zones.map(
-                                  (zone) => CheckboxListTile(
-                                    value: _selectedZoneIds.contains(
-                                      zone.placeId,
-                                    ),
-                                    contentPadding: EdgeInsets.zero,
-                                    controlAffinity:
-                                        ListTileControlAffinity.leading,
-                                    title: Text(zone.name),
-                                    onChanged: (selected) => setState(() {
-                                      if (selected == true) {
-                                        _selectedZoneIds.add(zone.placeId);
-                                      } else {
-                                        _selectedZoneIds.remove(zone.placeId);
-                                      }
-                                    }),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                        if (_zonesStale &&
-                            _zones.isEmpty &&
-                            hasLocation &&
-                            !_loadingZones)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 8),
-                            child: Text(
-                              'Location or radius changed. Find neighborhoods again, or use custom areas.',
-                              style: AeraTypography.label.copyWith(
-                                color: AeraColors.inkSoft,
-                              ),
-                            ),
-                          ),
-                        const SizedBox(height: 16),
-                        Text(
-                          'Custom areas',
-                          style: AeraTypography.label.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Add a neighborhood, district or landmark that is not listed above.',
-                          style: AeraTypography.bodySm.copyWith(
-                            color: AeraColors.inkSoft,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Expanded(
-                              child: TextField(
-                                controller: _customZoneController,
-                                textInputAction: TextInputAction.done,
-                                textCapitalization: TextCapitalization.words,
-                                maxLength: 80,
-                                onSubmitted: (_) => _addCustomZone(),
-                                decoration: const InputDecoration(
-                                  hintText: 'e.g. Clifton Block 5',
-                                  counterText: '',
-                                  border: OutlineInputBorder(),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            IconButton.filled(
-                              onPressed: _addCustomZone,
-                              icon: const Icon(Icons.add),
-                              tooltip: 'Add custom area',
-                            ),
-                          ],
-                        ),
-                        if (_customZones.isNotEmpty) ...[
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 4,
-                            children: [
-                              for (final name in _customZones)
-                                InputChip(
-                                  label: Text(name),
-                                  onDeleted: () =>
-                                      setState(() => _customZones.remove(name)),
-                                ),
-                            ],
-                          ),
-                        ],
-                        if (!_hasVerifiedZones && _customZones.isEmpty) ...[
-                          const SizedBox(height: 8),
-                          Text(
-                            'Select at least one neighborhood or add a custom area to continue.',
-                            style: AeraTypography.label.copyWith(
-                              color: AeraColors.inkSoft,
-                            ),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                  if (_error != null) ...[
-                    const SizedBox(height: 10),
+                  ],
+                  if (!_hasVerifiedZones && _customZones.isEmpty) ...[
+                    const SizedBox(height: 8),
                     Text(
-                      _error!,
-                      style: AeraTypography.bodySm.copyWith(
-                        color: AeraColors.danger,
+                      'Select at least one neighborhood or add a custom area to continue.',
+                      style: AeraTypography.label.copyWith(
+                        color: AeraColors.inkSoft,
                       ),
                     ),
                   ],
-                  const SizedBox(height: 20),
-                  AeraButton(
-                    text: _saving ? 'Saving…' : 'Save & Continue to Services',
-                    icon: const Icon(
-                      Icons.arrow_forward,
-                      size: 18,
-                      color: Colors.white,
-                    ),
-                    onPressed: !_serviceAreaValid || _saving
-                        ? null
-                        : _saveAndContinue,
-                  ),
-                  const SizedBox(height: 20),
                 ],
               ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 10),
+              Text(
+                _error!,
+                style: AeraTypography.bodySm.copyWith(color: AeraColors.danger),
+              ),
+            ],
+            const SizedBox(height: 20),
+            AeraButton(
+              text: _saving ? 'Saving…' : 'Save & Continue to Services',
+              icon: const Icon(
+                Icons.arrow_forward,
+                size: 18,
+                color: Colors.white,
+              ),
+              onPressed: !_serviceAreaValid || _saving
+                  ? null
+                  : _saveAndContinue,
+            ),
+            const SizedBox(height: 20),
+          ],
+        ),
       ),
     );
   }

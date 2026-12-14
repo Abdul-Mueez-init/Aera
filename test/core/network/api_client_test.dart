@@ -8,18 +8,18 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 http.Response _json(int status, Object body) => http.Response(
-      jsonEncode(body),
-      status,
-      headers: {'content-type': 'application/json; charset=utf-8'},
-    );
+  jsonEncode(body),
+  status,
+  headers: {'content-type': 'application/json; charset=utf-8'},
+);
 
 http.Response _unauthorized() => _json(401, {
-      'error': {'code': 'AUTH_SESSION_EXPIRED', 'message': 'expired'},
-    });
+  'error': {'code': 'AUTH_SESSION_EXPIRED', 'message': 'expired'},
+});
 
 http.Response _ok() => _json(200, {
-      'data': {'ok': true},
-    });
+  'data': {'ok': true},
+});
 
 /// Runs [action] and returns the error it threw (or null if it succeeded).
 Future<Object?> _errorOf(Future<dynamic> action) async {
@@ -38,35 +38,36 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('ApiClient token refresh', () {
-    test('concurrent 401s share ONE refresh and all retry with the new token',
-        () async {
-      var refreshCalls = 0;
-      final mock = MockClient((request) async {
-        return request.headers['Authorization'] == 'Bearer new'
-            ? _ok()
-            : _unauthorized();
-      });
-      final client = _client(mock)
-        ..setAccessToken('old')
-        ..setTokenRefreshCallback(() async {
-          refreshCalls++;
-          await Future<void>.delayed(const Duration(milliseconds: 30));
-          return 'new';
-        });
-
-      final results = await Future.wait([
-        client.get('/a'),
-        client.get('/b'),
-        client.get('/c'),
-      ]);
-
-      expect(refreshCalls, 1);
-      expect(results, everyElement(equals({'ok': true})));
-      expect(client.accessToken, 'new');
-    });
-
     test(
-        'a 401 that arrives after another request already refreshed retries '
+      'concurrent 401s share ONE refresh and all retry with the new token',
+      () async {
+        var refreshCalls = 0;
+        final mock = MockClient((request) async {
+          return request.headers['Authorization'] == 'Bearer new'
+              ? _ok()
+              : _unauthorized();
+        });
+        final client = _client(mock)
+          ..setAccessToken('old')
+          ..setTokenRefreshCallback(() async {
+            refreshCalls++;
+            await Future<void>.delayed(const Duration(milliseconds: 30));
+            return 'new';
+          });
+
+        final results = await Future.wait([
+          client.get('/a'),
+          client.get('/b'),
+          client.get('/c'),
+        ]);
+
+        expect(refreshCalls, 1);
+        expect(results, everyElement(equals({'ok': true})));
+        expect(client.accessToken, 'new');
+      },
+    );
+
+    test('a 401 that arrives after another request already refreshed retries '
         'with the new token without refreshing again', () async {
       var refreshCalls = 0;
       final mock = MockClient((request) async {
@@ -93,31 +94,33 @@ void main() {
       expect(results, everyElement(equals({'ok': true})));
     });
 
-    test('a later 401 triggers a fresh refresh (single-flight is released)',
-        () async {
-      var refreshCalls = 0;
-      final mock = MockClient((request) async {
-        final auth = request.headers['Authorization'];
-        if (auth == 'Bearer new2') return _ok();
-        if (auth == 'Bearer new1' && request.url.path == '/first') {
-          return _ok();
-        }
-        return _unauthorized();
-      });
-      final client = _client(mock)
-        ..setAccessToken('old')
-        ..setTokenRefreshCallback(() async {
-          refreshCalls++;
-          return 'new$refreshCalls';
+    test(
+      'a later 401 triggers a fresh refresh (single-flight is released)',
+      () async {
+        var refreshCalls = 0;
+        final mock = MockClient((request) async {
+          final auth = request.headers['Authorization'];
+          if (auth == 'Bearer new2') return _ok();
+          if (auth == 'Bearer new1' && request.url.path == '/first') {
+            return _ok();
+          }
+          return _unauthorized();
         });
+        final client = _client(mock)
+          ..setAccessToken('old')
+          ..setTokenRefreshCallback(() async {
+            refreshCalls++;
+            return 'new$refreshCalls';
+          });
 
-      await client.get('/first');
-      expect(refreshCalls, 1);
+        await client.get('/first');
+        expect(refreshCalls, 1);
 
-      await client.get('/second');
-      expect(refreshCalls, 2);
-      expect(client.accessToken, 'new2');
-    });
+        await client.get('/second');
+        expect(refreshCalls, 2);
+        expect(client.accessToken, 'new2');
+      },
+    );
 
     test('a request that is still 401 after a refresh does not loop', () async {
       var refreshCalls = 0;
@@ -136,8 +139,7 @@ void main() {
       expect(refreshCalls, 1);
     });
 
-    test('a request without a bearer token never triggers a refresh',
-        () async {
+    test('a request without a bearer token never triggers a refresh', () async {
       var refreshCalls = 0;
       final mock = MockClient((request) async => _unauthorized());
       final client = _client(mock)
@@ -176,8 +178,7 @@ void main() {
 
   group('ApiClient session expiry', () {
     for (final status in [401, 403]) {
-      test(
-          'refresh rejected with $status expires the session exactly once, '
+      test('refresh rejected with $status expires the session exactly once, '
           'even with concurrent requests', () async {
         var expiredCalls = 0;
         final mock = MockClient((request) async => _unauthorized());
@@ -225,26 +226,28 @@ void main() {
     };
 
     for (final entry in transientFailures.entries) {
-      test('${entry.key} while refreshing does NOT expire the session',
-          () async {
-        var expiredCalls = 0;
-        final mock = MockClient((request) async => _unauthorized());
-        final client = _client(mock)
-          ..setAccessToken('old')
-          ..setTokenRefreshCallback(() async {
-            throw entry.value;
-          })
-          ..setSessionExpiredCallback(() async {
-            expiredCalls++;
-          });
+      test(
+        '${entry.key} while refreshing does NOT expire the session',
+        () async {
+          var expiredCalls = 0;
+          final mock = MockClient((request) async => _unauthorized());
+          final client = _client(mock)
+            ..setAccessToken('old')
+            ..setTokenRefreshCallback(() async {
+              throw entry.value;
+            })
+            ..setSessionExpiredCallback(() async {
+              expiredCalls++;
+            });
 
-        final error = await _errorOf(client.get('/a'));
+          final error = await _errorOf(client.get('/a'));
 
-        expect(error, isA<ApiException>());
-        expect((error as ApiException).statusCode, 401);
-        expect(expiredCalls, 0);
-        expect(client.accessToken, 'old');
-      });
+          expect(error, isA<ApiException>());
+          expect((error as ApiException).statusCode, 401);
+          expect(expiredCalls, 0);
+          expect(client.accessToken, 'old');
+        },
+      );
     }
 
     test('a failing expiry listener never breaks the request', () async {

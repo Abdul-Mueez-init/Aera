@@ -46,9 +46,7 @@ class SecureOutboxStore implements OutboxStore {
       if (decoded is! Map<String, dynamic>) return const [];
       final list = decoded['items'];
       if (list is! List<dynamic>) return const [];
-      return [
-        for (final entry in list) ?OutboxItem.tryParse(entry),
-      ];
+      return [for (final entry in list) ?OutboxItem.tryParse(entry)];
     } catch (_) {
       return const [];
     }

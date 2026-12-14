@@ -9,63 +9,66 @@ import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   group('Technician Flow & Route Guard Tests', () {
-    test('Technician role cannot open owner routes (redirects to /technician-home)', () {
-      // 1. Dashboard blocked
-      final dashRedirect = resolveRedirect(
-        gate: AuthGate.signedIn,
-        role: 'TECHNICIAN',
-        path: '/dashboard',
-      );
-      expect(dashRedirect, equals(kTechnicianHomePath));
+    test(
+      'Technician role cannot open owner routes (redirects to /technician-home)',
+      () {
+        // 1. Dashboard blocked
+        final dashRedirect = resolveRedirect(
+          gate: AuthGate.signedIn,
+          role: 'TECHNICIAN',
+          path: '/dashboard',
+        );
+        expect(dashRedirect, equals(kTechnicianHomePath));
 
-      // 2. Company settings blocked
-      final settingsRedirect = resolveRedirect(
-        gate: AuthGate.signedIn,
-        role: 'TECHNICIAN',
-        path: '/company-settings',
-      );
-      expect(settingsRedirect, equals(kTechnicianHomePath));
+        // 2. Company settings blocked
+        final settingsRedirect = resolveRedirect(
+          gate: AuthGate.signedIn,
+          role: 'TECHNICIAN',
+          path: '/company-settings',
+        );
+        expect(settingsRedirect, equals(kTechnicianHomePath));
 
-      // 3. Customers list blocked
-      final custRedirect = resolveRedirect(
-        gate: AuthGate.signedIn,
-        role: 'TECHNICIAN',
-        path: '/customers',
-      );
-      expect(custRedirect, equals(kTechnicianHomePath));
+        // 3. Customers list blocked
+        final custRedirect = resolveRedirect(
+          gate: AuthGate.signedIn,
+          role: 'TECHNICIAN',
+          path: '/customers',
+        );
+        expect(custRedirect, equals(kTechnicianHomePath));
 
-      // 4. Technician routes allowed
-      final homeRedirect = resolveRedirect(
-        gate: AuthGate.signedIn,
-        role: 'TECHNICIAN',
-        path: '/technician-home',
-      );
-      expect(homeRedirect, isNull);
+        // 4. Technician routes allowed
+        final homeRedirect = resolveRedirect(
+          gate: AuthGate.signedIn,
+          role: 'TECHNICIAN',
+          path: '/technician-home',
+        );
+        expect(homeRedirect, isNull);
 
-      final briefRedirect = resolveRedirect(
-        gate: AuthGate.signedIn,
-        role: 'TECHNICIAN',
-        path: '/technician/jobs/123/brief',
-      );
-      expect(briefRedirect, isNull);
+        final briefRedirect = resolveRedirect(
+          gate: AuthGate.signedIn,
+          role: 'TECHNICIAN',
+          path: '/technician/jobs/123/brief',
+        );
+        expect(briefRedirect, isNull);
 
-      final workRedirect = resolveRedirect(
-        gate: AuthGate.signedIn,
-        role: 'TECHNICIAN',
-        path: '/technician/jobs/123/work',
-      );
-      expect(workRedirect, isNull);
-    });
+        final workRedirect = resolveRedirect(
+          gate: AuthGate.signedIn,
+          role: 'TECHNICIAN',
+          path: '/technician/jobs/123/work',
+        );
+        expect(workRedirect, isNull);
+      },
+    );
 
-    testWidgets('TechnicianHomeScreen renders empty state when no jobs', (tester) async {
+    testWidgets('TechnicianHomeScreen renders empty state when no jobs', (
+      tester,
+    ) async {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
             technicianTodayProvider.overrideWith((ref) async => <Job>[]),
           ],
-          child: const MaterialApp(
-            home: TechnicianHomeScreen(),
-          ),
+          child: const MaterialApp(home: TechnicianHomeScreen()),
         ),
       );
 
@@ -76,7 +79,9 @@ void main() {
       expect(find.text('No jobs scheduled for today'), findsOneWidget);
     });
 
-    testWidgets('TechnicianHomeScreen renders job card when jobs exist', (tester) async {
+    testWidgets('TechnicianHomeScreen renders job card when jobs exist', (
+      tester,
+    ) async {
       final dummyJob = Job(
         id: 'job-tech-1',
         jobNumber: 101,
@@ -109,9 +114,7 @@ void main() {
           overrides: [
             technicianTodayProvider.overrideWith((ref) async => [dummyJob]),
           ],
-          child: const MaterialApp(
-            home: TechnicianHomeScreen(),
-          ),
+          child: const MaterialApp(home: TechnicianHomeScreen()),
         ),
       );
 

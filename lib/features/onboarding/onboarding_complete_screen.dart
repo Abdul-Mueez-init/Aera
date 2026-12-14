@@ -17,7 +17,9 @@ class OnboardingCompleteScreen extends ConsumerWidget {
     final wizard = ref.watch(onboardingWizardProvider);
     return Scaffold(
       backgroundColor: AeraColors.canvas,
-      body: SafeArea(child: _CompletionContent(wizard: wizard, ref: ref)),
+      body: SafeArea(
+        child: _CompletionContent(wizard: wizard, ref: ref),
+      ),
     );
   }
 }
@@ -177,7 +179,9 @@ class _CompletionContent extends StatelessWidget {
             color: Colors.white,
           ),
           onPressed: () async {
-            await ref.read(authNotifierProvider.notifier).refreshServerIdentity();
+            await ref
+                .read(authNotifierProvider.notifier)
+                .refreshServerIdentity();
             ref.read(onboardingWizardProvider.notifier).reset();
             if (context.mounted) {
               context.go('/dashboard');

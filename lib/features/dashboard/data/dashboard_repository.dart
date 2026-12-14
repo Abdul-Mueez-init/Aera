@@ -47,8 +47,7 @@ class DashboardSummary {
             [],
         unassignedJobs: json['unassignedJobs'] as int? ?? 0,
         openServiceRequests: json['openServiceRequests'] as int? ?? 0,
-        needsInfoServiceRequests:
-            json['needsInfoServiceRequests'] as int? ?? 0,
+        needsInfoServiceRequests: json['needsInfoServiceRequests'] as int? ?? 0,
         newServiceRequests: json['newServiceRequests'] as int? ?? 0,
         agingServiceRequests: json['agingServiceRequests'] as int? ?? 0,
         waitingOnCustomerServiceRequests:
