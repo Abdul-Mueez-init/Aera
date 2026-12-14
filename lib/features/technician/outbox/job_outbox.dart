@@ -197,6 +197,13 @@ class JobOutbox extends StateNotifier<OutboxState> {
   bool _rerun = false;
   final Set<String> _inFlight = {};
 
+  /// Storage keys of nameplate photos sent during this session, by queue
+  /// key (task 1.13b3b). A unit saved after its queued photo already sent
+  /// (signal came back while the form was open) still needs the key, and
+  /// the photo item itself is gone by then. Session-only is enough: the
+  /// form that holds the queue key does not survive an app restart either.
+  final Map<String, String> _sentPhotoKeys = {};
+
   Future<void> _load() async {
     var items = <OutboxItem>[];
     if (_enabled) {
@@ -224,11 +231,49 @@ class JobOutbox extends StateNotifier<OutboxState> {
     required String summary,
     required String path,
     required Map<String, dynamic> body,
+
+    /// Queue key of a still-queued nameplate photo this write depends on
+    /// (task 1.13b3b, equipment only). The write is never sent before that
+    /// photo confirms; see [OutboxItem.nameplatePhotoItemKey].
+    String? nameplatePhotoItemKey,
   }) async {
     if (!_enabled) {
       throw StateError('Outbox is not available while signed out');
     }
     await ready;
+
+    var resolvedBody = body;
+    var dependency = nameplatePhotoItemKey;
+    if (dependency != null) {
+      final sentKey = _sentPhotoKeys[dependency];
+      final photoItem = _byKey(dependency);
+      if (sentKey != null) {
+        // The photo sent while the form was open: fill the key in now.
+        resolvedBody = {...body, 'nameplatePhotoKey': sentKey};
+        dependency = null;
+      } else if (photoItem == null || photoItem.isFailed) {
+        // The photo will never confirm (it failed, or was discarded), so
+        // this write can never be sent as entered. Keep it as a failed
+        // item for the banner instead of sending it without its photo.
+        final failed = OutboxItem(
+          key: generateIdempotencyKey(),
+          jobId: jobId,
+          jobLabel: jobLabel,
+          kind: kind,
+          summary: summary,
+          method: 'POST',
+          path: path,
+          body: body,
+          queuedAt: _clock(),
+          status: OutboxItemStatus.failed,
+          failureReason: OutboxFailureReason.dependencyFailed,
+          nameplatePhotoItemKey: dependency,
+        );
+        await _mutate((items) => [...items, failed]);
+        return OutboxFailed(failed);
+      }
+    }
+
     return _submitItem(
       OutboxItem(
         key: generateIdempotencyKey(),
@@ -238,8 +283,9 @@ class JobOutbox extends StateNotifier<OutboxState> {
         summary: summary,
         method: 'POST',
         path: path,
-        body: body,
+        body: resolvedBody,
         queuedAt: _clock(),
+        nameplatePhotoItemKey: dependency,
       ),
     );
   }
@@ -310,13 +356,17 @@ class JobOutbox extends StateNotifier<OutboxState> {
       if (!direct) {
         await drain();
         final current = _byKey(item.key);
-        if (current == null) return const OutboxSent();
+        if (current == null) {
+          // For a photo, the caller may need the confirmed storage key
+          // (the nameplate flow); other writes have no such value.
+          return OutboxSent(_sentPhotoKeys[item.key]);
+        }
         return current.isFailed ? OutboxFailed(current) : OutboxQueued(current);
       }
 
       try {
         final response = await _dispatch(item);
-        await _remove(item.key);
+        await _removeSent(item, response);
         return OutboxSent(response);
       } catch (error) {
         switch (classifyOutboxError(error)) {
@@ -389,8 +439,44 @@ class JobOutbox extends StateNotifier<OutboxState> {
         current.copyWith(photo: photo.copyWith(objectKey: objectKey)),
       );
     }
-    await sender.confirm(item, objectKey: objectKey);
-    return null;
+    try {
+      await sender.confirm(item, objectKey: objectKey);
+    } on ApiException catch (error) {
+      // A 2xx with an unreadable reply still means the server accepted the
+      // photo; only then is the storage key safe to hand on.
+      if (error.statusCode < 200 || error.statusCode >= 300) rethrow;
+    }
+    // The confirmed storage key: the nameplate flow needs it (task 1.13b3b).
+    return objectKey;
+  }
+
+  /// Takes a sent item out of the queue. When it was a photo, its storage
+  /// key is remembered for this session and filled into any waiting unit
+  /// that depends on it, in the same save that removes the photo — so a
+  /// dependent write can never be left pointing at a photo that is gone
+  /// without its key.
+  Future<void> _removeSent(OutboxItem item, dynamic response) async {
+    if (item.photo == null || response is! String) {
+      await _remove(item.key);
+      return;
+    }
+    _sentPhotoKeys[item.key] = response;
+    unawaited(_deleteLocalCopy(item));
+    await _mutate(
+      (items) => [
+        for (final other in items)
+          if (other.key == item.key)
+            // removed below
+            ...<OutboxItem>[]
+          else if (other.nameplatePhotoItemKey == item.key)
+            other.copyWith(
+              body: {...other.body, 'nameplatePhotoKey': response},
+              clearNameplatePhotoItemKey: true,
+            )
+          else
+            other,
+      ],
+    );
   }
 
   Future<void> _deleteLocalCopy(OutboxItem item) async {
@@ -425,7 +511,7 @@ class JobOutbox extends StateNotifier<OutboxState> {
     final keys = [for (final item in state.pending) item.key];
     for (final key in keys) {
       if (!mounted) return;
-      final item = _byKey(key);
+      var item = _byKey(key);
       if (item == null || !item.isPending) continue;
 
       final now = _clock();
@@ -446,10 +532,35 @@ class JobOutbox extends StateNotifier<OutboxState> {
       final notBefore = item.nextAttemptAt;
       if (notBefore != null && now.isBefore(notBefore)) return;
 
+      // Task 1.13b3b: a unit waiting on its nameplate photo is sent only
+      // once the photo has confirmed (which fills its key in and clears
+      // the dependency). If the photo failed, expired or was discarded,
+      // the unit is marked failed here and never sent without its photo.
+      if (item.nameplatePhotoItemKey != null) {
+        final dependency = _byKey(item.nameplatePhotoItemKey!);
+        if (dependency != null && dependency.isPending) return;
+        final sentKey = _sentPhotoKeys[item.nameplatePhotoItemKey];
+        if (sentKey == null) {
+          await _replace(
+            item.copyWith(
+              status: OutboxItemStatus.failed,
+              failureReason: OutboxFailureReason.dependencyFailed,
+              clearNextAttempt: true,
+            ),
+          );
+          continue;
+        }
+        item = item.copyWith(
+          body: {...item.body, 'nameplatePhotoKey': sentKey},
+          clearNameplatePhotoItemKey: true,
+        );
+        await _replace(item);
+      }
+
       _inFlight.add(key);
       try {
-        await _dispatch(item);
-        await _remove(key);
+        final response = await _dispatch(item);
+        await _removeSent(item, response);
       } catch (error) {
         final stop = await _afterFailedSend(item, error, now);
         if (stop) return;
@@ -530,16 +641,20 @@ class JobOutbox extends StateNotifier<OutboxState> {
   Future<bool> _remove(String key) {
     final gone = _byKey(key);
     if (gone != null) unawaited(_deleteLocalCopy(gone));
-    return _mutate((items) => [
-      for (final item in items)
-        if (item.key != key) item,
-    ]);
+    return _mutate(
+      (items) => [
+        for (final item in items)
+          if (item.key != key) item,
+      ],
+    );
   }
 
-  Future<bool> _replace(OutboxItem updated) => _mutate((items) => [
-    for (final item in items)
-      if (item.key == updated.key) updated else item,
-  ]);
+  Future<bool> _replace(OutboxItem updated) => _mutate(
+    (items) => [
+      for (final item in items)
+        if (item.key == updated.key) updated else item,
+    ],
+  );
 
   /// Updates the in-memory queue at once, then saves it. Saves are chained so
   /// they land in order. Returns whether the save succeeded.

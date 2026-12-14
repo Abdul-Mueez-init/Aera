@@ -7,6 +7,7 @@ import 'package:aera/features/technician/outbox/job_outbox.dart';
 import 'package:aera/features/technician/outbox/outbox_item.dart';
 import 'package:aera/features/technician/outbox/outbox_photos.dart';
 import 'package:aera/features/technician/outbox/outbox_store.dart';
+import 'package:aera/features/technician/outbox/technician_writes.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _MemoryStore implements OutboxStore {
@@ -112,11 +113,13 @@ void main() {
     created.clear();
   });
 
-  Future<JobOutbox> make() async {
+  Future<JobOutbox> make({OutboxSend? send}) async {
     final outbox = JobOutbox(
       store: store,
       scope: 'user1_co1',
-      send: (item) async => throw StateError('no plain writes in these tests'),
+      send:
+          send ??
+          (item) async => throw StateError('no plain writes in these tests'),
       files: files,
       photoSender: sender,
       clock: () => DateTime.utc(2026, 12, 14, 9),
@@ -261,6 +264,196 @@ void main() {
       expect(outbox.state.pendingForJob('job-1'), hasLength(2));
       // The replay stopped at the first photo (still offline).
       expect(sender.calls, ['presign']);
+    });
+  });
+
+
+  group('nameplate dependency (task 1.13b3b)', () {
+    /// Plain writes the fake server accepted, in order.
+    late List<OutboxItem> accepted;
+    late bool serverOnline;
+
+    Future<({JobOutbox outbox, TechnicianWrites writes})> makeWrites() async {
+      accepted = [];
+      serverOnline = false;
+      final outbox = await make(
+        send: (item) async {
+          if (!serverOnline) throw _offline;
+          accepted.add(item);
+          return {'ok': true};
+        },
+      );
+      return (outbox: outbox, writes: TechnicianWrites(outbox));
+    }
+
+    Future<OutboxSubmitResult> queueNameplate(TechnicianWrites writes) =>
+        writes.addPhoto(
+          jobId: 'job-1',
+          jobLabel: '#101',
+          sourcePath: '/cache/nameplate.jpg',
+          mimeType: 'image/jpeg',
+          kind: 'OTHER',
+          sizeBytes: 3,
+          caption: 'Equipment nameplate',
+        );
+
+    Future<OutboxSubmitResult> saveUnit(
+      TechnicianWrites writes, {
+      String? queuedPhotoKey,
+    }) => writes.addEquipment(
+      jobId: 'job-1',
+      jobLabel: '#101',
+      type: 'AC unit',
+      make: 'Carrier',
+      model: '24ACC',
+      nameplatePhotoItemKey: queuedPhotoKey,
+    );
+
+    test(
+      'offline photo then unit: both queue, unit sends after the photo '
+      'confirms, with its storage key filled in',
+      () async {
+        sender.presignError = _offline;
+        final (:outbox, :writes) = await makeWrites();
+
+        final photo = await queueNameplate(writes);
+        expect(photo, isA<OutboxQueued>());
+        final photoKey = (photo as OutboxQueued).item.key;
+
+        final unit = await saveUnit(writes, queuedPhotoKey: photoKey);
+        expect(unit, isA<OutboxQueued>());
+        expect(
+          [for (final i in outbox.state.pending) i.kind],
+          ['photo', 'equipment'],
+        );
+        final queuedUnit = outbox.state.pending.last;
+        expect(queuedUnit.nameplatePhotoItemKey, photoKey);
+        expect(queuedUnit.body.containsKey('nameplatePhotoKey'), isFalse);
+        expect(accepted, isEmpty);
+
+        // Signal returns: photo confirms first, then the unit goes out
+        // carrying the confirmed storage key.
+        sender.presignError = null;
+        serverOnline = true;
+        await outbox.drain();
+
+        expect(sender.calls, contains('confirm'));
+        expect(accepted, hasLength(1));
+        expect(accepted.single.kind, 'equipment');
+        expect(
+          accepted.single.body['nameplatePhotoKey'],
+          'tenant/job-1/photo-1.jpg',
+        );
+        expect(accepted.single.nameplatePhotoItemKey, isNull);
+        expect(outbox.state.items, isEmpty);
+      },
+    );
+
+    test(
+      'photo copy gone at sync: unit is marked failed and never sent',
+      () async {
+        sender.presignError = _offline;
+        final (:outbox, :writes) = await makeWrites();
+        final photo = await queueNameplate(writes) as OutboxQueued;
+        await saveUnit(writes, queuedPhotoKey: photo.item.key);
+        files.files.clear();
+
+        sender.presignError = null;
+        serverOnline = true;
+        await outbox.drain();
+
+        expect(accepted, isEmpty, reason: 'unit must not send without photo');
+        final failed = outbox.state.failed;
+        expect(failed, hasLength(2));
+        expect(failed.first.failureReason, OutboxFailureReason.fileMissing);
+        expect(
+          failed.last.failureReason,
+          OutboxFailureReason.dependencyFailed,
+        );
+        expect(failed.last.kind, 'equipment');
+      },
+    );
+
+    test(
+      'photo sent while the form was open: unit save fills the key in',
+      () async {
+        sender.presignError = _offline;
+        final (:outbox, :writes) = await makeWrites();
+        final photo = await queueNameplate(writes) as OutboxQueued;
+
+        // Signal returns and the photo syncs before the unit is saved.
+        sender.presignError = null;
+        serverOnline = true;
+        await outbox.drain();
+        expect(outbox.state.items, isEmpty);
+
+        final unit = await saveUnit(writes, queuedPhotoKey: photo.item.key);
+        expect(unit, isA<OutboxSent>());
+        expect(
+          accepted.single.body['nameplatePhotoKey'],
+          'tenant/job-1/photo-1.jpg',
+        );
+      },
+    );
+
+    test(
+      'photo already failed when the unit is saved: unit fails at once, '
+      'nothing is sent',
+      () async {
+        sender.presignError = _offline;
+        final (:outbox, :writes) = await makeWrites();
+        final photo = await queueNameplate(writes) as OutboxQueued;
+        files.files.clear();
+        sender.presignError = null;
+        serverOnline = true;
+        await outbox.drain();
+        expect(outbox.state.failed, hasLength(1));
+
+        final unit = await saveUnit(writes, queuedPhotoKey: photo.item.key);
+
+        expect(unit, isA<OutboxFailed>());
+        expect(
+          (unit as OutboxFailed).item.failureReason,
+          OutboxFailureReason.dependencyFailed,
+        );
+        expect(accepted, isEmpty);
+      },
+    );
+
+    test('online photo: the confirmed storage key comes back', () async {
+      final (:outbox, :writes) = await makeWrites();
+      serverOnline = true;
+
+      final photo = await queueNameplate(writes);
+
+      expect(photo, isA<OutboxSent>());
+      expect(
+        (photo as OutboxSent).response,
+        'tenant/job-1/photo-1.jpg',
+      );
+      expect(outbox.state.items, isEmpty);
+    });
+
+    test('a dependent unit survives save and load', () {
+      final original = OutboxItem(
+        key: 'eq1',
+        jobId: 'job-1',
+        jobLabel: '#101',
+        kind: 'equipment',
+        summary: 'Unit: Carrier 24ACC',
+        method: 'POST',
+        path: '/api/v1/jobs/job-1/equipment',
+        body: const {'type': 'AC unit', 'make': 'Carrier', 'model': '24ACC'},
+        queuedAt: DateTime.utc(2026, 12, 14),
+        nameplatePhotoItemKey: 'photo-key-1',
+      );
+
+      final loaded = OutboxItem.tryParse(
+        jsonDecode(jsonEncode(original.toJson())),
+      )!;
+
+      expect(loaded.nameplatePhotoItemKey, 'photo-key-1');
+      expect(loaded.body.containsKey('nameplatePhotoKey'), isFalse);
     });
   });
 

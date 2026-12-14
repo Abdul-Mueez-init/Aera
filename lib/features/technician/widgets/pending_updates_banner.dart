@@ -53,6 +53,7 @@ class PendingUpdatesBanner extends ConsumerWidget {
           message: switch (item.failureReason) {
             OutboxFailureReason.expired => kExpiredUpdateMessage,
             OutboxFailureReason.fileMissing => kPhotoMissingMessage,
+            OutboxFailureReason.dependencyFailed => kDependencyFailedMessage,
             _ => kFailedUpdateMessage,
           },
           detail: item.summary.isEmpty

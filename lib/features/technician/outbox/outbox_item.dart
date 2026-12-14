@@ -19,6 +19,11 @@ enum OutboxFailureReason {
   /// A queued photo's copy is gone from the phone, so there is nothing left
   /// to upload. Only the technician can retake it.
   fileMissing,
+
+  /// The nameplate photo this write depends on could not be sent, so the
+  /// write itself was never sent (the server would reject it without the
+  /// photo, and sending it without the photo would lose the link).
+  dependencyFailed,
 }
 
 /// The photo part of a queued photo write. Holds the intent only: where the
@@ -124,6 +129,7 @@ class OutboxItem {
     this.failureReason,
     this.failureCode,
     this.photo,
+    this.nameplatePhotoItemKey,
   });
 
   /// The `Idempotency-Key` header value (a UUID). Stable for the item's life.
@@ -159,6 +165,14 @@ class OutboxItem {
   /// versions have none and are sent as plain POSTs, as before.
   final OutboxPhoto? photo;
 
+  /// Task 1.13b3b — on an equipment write whose nameplate photo is itself
+  /// still queued: the queue key of that photo item. The equipment body has
+  /// no `nameplatePhotoKey` yet (the storage key only exists once the photo
+  /// is confirmed); the outbox fills it in when the photo sends, and never
+  /// sends the equipment write before that. Null once resolved, and on
+  /// every other kind of write.
+  final String? nameplatePhotoItemKey;
+
   bool get isPending => status == OutboxItemStatus.pending;
   bool get isFailed => status == OutboxItemStatus.failed;
 
@@ -170,6 +184,8 @@ class OutboxItem {
     OutboxFailureReason? failureReason,
     String? failureCode,
     OutboxPhoto? photo,
+    Map<String, dynamic>? body,
+    bool clearNameplatePhotoItemKey = false,
   }) {
     return OutboxItem(
       key: key,
@@ -179,7 +195,7 @@ class OutboxItem {
       summary: summary,
       method: method,
       path: path,
-      body: body,
+      body: body ?? this.body,
       queuedAt: queuedAt,
       status: status ?? this.status,
       attempts: attempts ?? this.attempts,
@@ -189,6 +205,9 @@ class OutboxItem {
       failureReason: failureReason ?? this.failureReason,
       failureCode: failureCode ?? this.failureCode,
       photo: photo ?? this.photo,
+      nameplatePhotoItemKey: clearNameplatePhotoItemKey
+          ? null
+          : nameplatePhotoItemKey,
     );
   }
 
@@ -208,6 +227,8 @@ class OutboxItem {
     'failureReason': failureReason?.name,
     'failureCode': failureCode,
     if (photo != null) 'photo': photo!.toJson(),
+    if (nameplatePhotoItemKey != null)
+      'nameplatePhotoItemKey': nameplatePhotoItemKey,
   };
 
   /// Returns null for anything that is not a complete, well-formed item, so
@@ -251,9 +272,12 @@ class OutboxItem {
       status: status,
       attempts: json['attempts'] as int? ?? 0,
       nextAttemptAt: DateTime.tryParse('${json['nextAttemptAt']}'),
-      failureReason: OutboxFailureReason.values.asNameMap()[json['failureReason']],
+      failureReason: OutboxFailureReason.values
+          .asNameMap()[json['failureReason']],
       failureCode: json['failureCode'] as String?,
       photo: photo,
+      // Absent on items saved before equipment could queue behind a photo.
+      nameplatePhotoItemKey: json['nameplatePhotoItemKey'] as String?,
     );
   }
 }

@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:aera/core/network/api_client.dart';
 import 'package:aera/core/network/api_response.dart';
+import 'package:aera/features/equipment/data/equipment_repository.dart';
 import 'package:aera/features/jobs/data/jobs_repository.dart';
 import 'package:aera/features/technician/data/technician_repository.dart';
 import 'package:aera/features/technician/outbox/job_outbox.dart';
@@ -46,7 +47,12 @@ Object _offline(OutboxItem _) => const SocketException('offline');
 /// pointed at a server that always answers 400, so the request is captured
 /// and the call ends with an ApiException that is ignored here.
 Future<({String path, Object? body})> _onlineRequest(
-  Future<void> Function(JobsRepository jobs, TechnicianRepository tech) call,
+  Future<void> Function(
+    JobsRepository jobs,
+    TechnicianRepository tech,
+    EquipmentRepository equipment,
+  )
+  call,
 ) async {
   late http.Request captured;
   final client = ApiClient(
@@ -62,7 +68,11 @@ Future<({String path, Object? body})> _onlineRequest(
     }),
   );
   try {
-    await call(JobsRepository(client), TechnicianRepository(client));
+    await call(
+      JobsRepository(client),
+      TechnicianRepository(client),
+      EquipmentRepository(client),
+    );
   } on ApiException {
     // Expected: only the captured request matters.
   }
@@ -90,7 +100,11 @@ void main() {
   group('same request as the online repositories', () {
     Future<void> expectSameRequest({
       required String kind,
-      required Future<void> Function(JobsRepository, TechnicianRepository)
+      required Future<void> Function(
+        JobsRepository,
+        TechnicianRepository,
+        EquipmentRepository,
+      )
       online,
       required Future<OutboxSubmitResult> Function() queued,
     }) async {
@@ -106,7 +120,7 @@ void main() {
     test('note', () {
       return expectSameRequest(
         kind: 'note',
-        online: (jobs, tech) => tech.addNote('job-1', body: '  Filter changed '),
+        online: (jobs, tech, _) => tech.addNote('job-1', body: '  Filter changed '),
         queued: () => writes.addNote(
           jobId: 'job-1',
           jobLabel: '#101',
@@ -118,7 +132,7 @@ void main() {
     test('part', () {
       return expectSameRequest(
         kind: 'part',
-        online: (jobs, tech) => tech.addPart(
+        online: (jobs, tech, _) => tech.addPart(
           'job-1',
           name: ' Capacitor ',
           quantity: 1.5,
@@ -139,7 +153,7 @@ void main() {
     test('finding with every field', () {
       return expectSameRequest(
         kind: 'finding',
-        online: (jobs, tech) => jobs.addFinding(
+        online: (jobs, tech, _) => jobs.addFinding(
           'job-1',
           summary: ' Seized ',
           recommendedWork: ' Replace ',
@@ -160,7 +174,7 @@ void main() {
     test('finding with only a summary', () {
       return expectSameRequest(
         kind: 'finding',
-        online: (jobs, tech) =>
+        online: (jobs, tech, _) =>
             jobs.addFinding('job-1', summary: 'Low refrigerant'),
         queued: () => writes.addFinding(
           jobId: 'job-1',
@@ -174,7 +188,7 @@ void main() {
     test('status change', () {
       return expectSameRequest(
         kind: 'status',
-        online: (jobs, tech) => jobs.transitionStatus('job-1', 'WAITING_PARTS'),
+        online: (jobs, tech, _) => jobs.transitionStatus('job-1', 'WAITING_PARTS'),
         queued: () => writes.transitionStatus(
           jobId: 'job-1',
           jobLabel: '#101',
@@ -183,10 +197,66 @@ void main() {
       );
     });
 
+    test('EN_ROUTE status change', () {
+      return expectSameRequest(
+        kind: 'status',
+        online: (jobs, tech, _) => jobs.transitionStatus('job-1', 'EN_ROUTE'),
+        queued: () => writes.transitionStatus(
+          jobId: 'job-1',
+          jobLabel: '#101',
+          status: 'EN_ROUTE',
+        ),
+      );
+    });
+
+    test('equipment with a confirmed nameplate photo', () {
+      return expectSameRequest(
+        kind: 'equipment',
+        online: (jobs, tech, equipment) => equipment.createForJob(
+          'job-1',
+          type: ' AC unit ',
+          make: ' Carrier ',
+          model: ' 24ACC ',
+          serialNumber: ' SN-1 ',
+          nameplatePhotoKey: 'tenant/job-1/photo-1.jpg',
+        ),
+        queued: () => writes.addEquipment(
+          jobId: 'job-1',
+          jobLabel: '#101',
+          type: ' AC unit ',
+          make: ' Carrier ',
+          model: ' 24ACC ',
+          serialNumber: ' SN-1 ',
+          nameplatePhotoKey: 'tenant/job-1/photo-1.jpg',
+        ),
+      );
+    });
+
+    test('equipment with only the required fields', () {
+      return expectSameRequest(
+        kind: 'equipment',
+        online: (jobs, tech, equipment) => equipment.createForJob(
+          'job-1',
+          type: 'Furnace',
+          make: 'Trane',
+          model: 'XR80',
+          serialNumber: '   ',
+        ),
+        queued: () => writes.addEquipment(
+          jobId: 'job-1',
+          jobLabel: '#101',
+          type: 'Furnace',
+          make: 'Trane',
+          model: 'XR80',
+          serialNumber: '   ',
+        ),
+      );
+    });
+
     test('complete, with the invoice-draft flag', () {
       return expectSameRequest(
         kind: 'complete',
-        online: (jobs, tech) =>
+        online: (jobs, tech, _) =>
             jobs.completeJob('job-1', ' Done ', autoInvoice: true),
         queued: () => writes.completeJob(
           jobId: 'job-1',
@@ -224,13 +294,39 @@ void main() {
           summary: 'd',
           autoInvoice: false,
         ),
+        await writes.transitionStatus(
+          jobId: 'job-1',
+          jobLabel: '#101',
+          status: 'EN_ROUTE',
+        ),
+        await writes.addEquipment(
+          jobId: 'job-1',
+          jobLabel: '#101',
+          type: 'AC unit',
+          make: 'Carrier',
+          model: '24ACC',
+        ),
       ];
 
       expect(results, everyElement(isA<OutboxQueued>()));
-      expect(outbox.state.pendingCount, 5);
+      expect(outbox.state.pendingCount, 7);
       expect(
         [for (final i in outbox.state.pending) i.kind],
-        ['note', 'part', 'finding', 'status', 'complete'],
+        [
+          'note',
+          'part',
+          'finding',
+          'status',
+          'complete',
+          'status',
+          'equipment',
+        ],
+      );
+      expect(outbox.state.pending[5].summary, 'On the way');
+      expect(outbox.state.pending[6].summary, 'Unit: Carrier 24ACC');
+      expect(
+        outbox.state.pending[6].path,
+        '/api/v1/jobs/job-1/equipment',
       );
     });
 
@@ -316,6 +412,10 @@ void main() {
       expect(
         kExpiredUpdateMessage,
         'This update is too old to send safely. Please check it and re-enter it if needed.',
+      );
+      expect(
+        kDependencyFailedMessage,
+        "This unit couldn't be sent because its nameplate photo couldn't be sent.",
       );
     });
   });

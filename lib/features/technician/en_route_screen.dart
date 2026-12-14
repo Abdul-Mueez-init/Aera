@@ -16,6 +16,7 @@ import '../jobs/providers/jobs_provider.dart';
 import 'data/location_tracker.dart';
 import 'providers/technician_provider.dart';
 import 'widgets/handshake_code_sheet.dart';
+import 'widgets/pending_updates_banner.dart';
 
 class EnRouteScreen extends ConsumerStatefulWidget {
   const EnRouteScreen({super.key, required this.jobId});
@@ -162,6 +163,7 @@ class _EnRouteScreenState extends ConsumerState<EnRouteScreen> {
                     vertical: 12,
                   ),
                   children: [
+                    PendingUpdatesBanner(jobId: widget.jobId),
                     // Navigation header card
                     AeraCard(
                       padding: const EdgeInsets.all(16),

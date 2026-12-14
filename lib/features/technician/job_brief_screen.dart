@@ -11,9 +11,11 @@ import '../../core/widgets/aera_button.dart';
 import '../../core/widgets/aera_card.dart';
 import '../../core/widgets/aera_status_chip.dart';
 import '../equipment/widgets/job_equipment_section.dart';
-import '../jobs/data/jobs_repository.dart';
 import '../jobs/providers/jobs_provider.dart';
+import 'outbox/job_outbox.dart';
+import 'outbox/technician_writes.dart';
 import 'providers/technician_provider.dart';
+import 'widgets/pending_updates_banner.dart';
 
 class JobBriefScreen extends ConsumerStatefulWidget {
   const JobBriefScreen({super.key, required this.jobId});
@@ -46,10 +48,35 @@ class _JobBriefScreenState extends ConsumerState<JobBriefScreen> {
   Future<void> _startJob() async {
     setState(() => _busy = true);
     try {
-      await ref
-          .read(jobsRepositoryProvider)
-          .transitionStatus(widget.jobId, 'EN_ROUTE');
-      _refreshEverywhere();
+      // Task 1.13b3b: through the outbox, like the work-screen moves.
+      final result = await ref
+          .read(technicianWritesProvider)
+          .transitionStatus(
+            jobId: widget.jobId,
+            jobLabel: outboxJobLabel(
+              ref.read(jobDetailProvider(widget.jobId)).value,
+            ),
+            status: 'EN_ROUTE',
+          );
+      if (!mounted) return;
+      switch (result) {
+        case OutboxSent():
+          _refreshEverywhere();
+        case OutboxQueued():
+          // Saved only: refreshing now would fail without a connection and
+          // replace this screen with an error. The technician is heading
+          // there either way, so still go to the en-route screen (it reads
+          // the cached job and shows the waiting banner).
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text(kSavedOnPhoneMessage)));
+        case OutboxFailed():
+          _refreshEverywhere();
+          ScaffoldMessenger.of(
+            context,
+          ).showSnackBar(const SnackBar(content: Text(kFailedUpdateMessage)));
+          return;
+      }
       if (mounted) {
         context.push('/technician/jobs/${widget.jobId}/en-route');
       }
@@ -98,6 +125,7 @@ class _JobBriefScreenState extends ConsumerState<JobBriefScreen> {
           data: (job) => ListView(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
             children: [
+              PendingUpdatesBanner(jobId: widget.jobId),
               // Job header card
               AeraCard(
                 padding: const EdgeInsets.all(16),

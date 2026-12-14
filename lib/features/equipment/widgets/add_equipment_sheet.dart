@@ -13,21 +13,44 @@ import '../../../core/theme/aera_typography.dart';
 import '../../../core/widgets/aera_button.dart';
 import '../../../core/widgets/aera_text_field.dart';
 import '../../customers/data/customers_repository.dart';
+import '../../jobs/providers/jobs_provider.dart';
 import '../../technician/data/technician_repository.dart';
+import '../../technician/outbox/job_outbox.dart';
+import '../../technician/outbox/outbox_item.dart';
+import '../../technician/outbox/outbox_photos.dart';
+import '../../technician/outbox/technician_writes.dart';
 import '../data/equipment_repository.dart';
 import '../providers/equipment_provider.dart';
 
+/// What the add-unit sheet hands back: the created unit when the save was
+/// sent (null [unit] when it was sent behind earlier waiting writes, so no
+/// reply came back to this sheet), or [queued] when the unit was saved on
+/// the phone to send later. [label] is the plain-words unit name either way.
+class AddEquipmentResult {
+  const AddEquipmentResult({
+    this.unit,
+    this.queued = false,
+    required this.label,
+  });
+
+  final Equipment? unit;
+  final bool queued;
+  final String label;
+}
+
 /// Bottom sheet for adding a unit to the job's address, photo first.
 ///
-/// Step 1 uploads the nameplate photo through the existing job-photo flow
-/// (`TechnicianRepository.uploadJobPhoto`) and keeps the storage key the
-/// backend confirmed. Step 2 confirms type / make / model / serial and
-/// creates the unit with that key as `nameplatePhotoKey`.
+/// Step 1 sends the nameplate photo through the offline outbox (task
+/// 1.13b3a) and keeps the storage key the backend confirmed. Step 2
+/// confirms type / make / model / serial and creates the unit with that
+/// key as `nameplatePhotoKey`, also through the outbox (task 1.13b3b).
 ///
-/// Pops with the created [Equipment] on success, `null` when cancelled.
+/// Pops with an [AddEquipmentResult] on success, `null` when cancelled.
 ///
-/// Offline: there is no queue. A failed upload or save leaves everything the
-/// technician entered on screen and says plainly that nothing was saved.
+/// Offline: the photo and then the unit are saved on the phone in that
+/// order, and the unit is only sent once its photo has confirmed (the
+/// server rejects a nameplate key that is not a confirmed photo on this
+/// job). A server rejection leaves everything entered on screen.
 class AddEquipmentSheet extends ConsumerStatefulWidget {
   const AddEquipmentSheet({super.key, required this.jobId});
 
@@ -59,9 +82,10 @@ String? _unitProblem({
   if (required.any((value) => value.isEmpty)) {
     return 'Type, make and model are required.';
   }
-  if ([...required, serialNumber.trim()].any(
-    (value) => value.length > _maxFieldLength,
-  )) {
+  if ([
+    ...required,
+    serialNumber.trim(),
+  ].any((value) => value.length > _maxFieldLength)) {
     return 'Keep each entry under $_maxFieldLength characters.';
   }
   return null;
@@ -77,10 +101,19 @@ class _AddEquipmentSheetState extends ConsumerState<AddEquipmentSheet> {
   _Step _step = _Step.photo;
   Uint8List? _pickedBytes;
   String? _pickedMimeType;
+  String? _pickedPath;
 
   /// Storage key of the photo the backend confirmed on this job. Kept across
   /// failed saves so a retry never uploads the photo twice.
   String? _photoKey;
+
+  /// Queue key of the nameplate photo while it is still waiting to send
+  /// (offline). The unit save depends on it; see
+  /// [TechnicianWrites.addEquipment].
+  String? _queuedPhotoKey;
+
+  String get _jobLabel =>
+      outboxJobLabel(ref.read(jobDetailProvider(widget.jobId)).value);
 
   bool _busy = false;
   String? _error;
@@ -127,6 +160,7 @@ class _AddEquipmentSheetState extends ConsumerState<AddEquipmentSheet> {
     setState(() {
       _pickedBytes = bytes;
       _pickedMimeType = mimeType;
+      _pickedPath = file.path;
       _error = null;
     });
   }
@@ -134,33 +168,55 @@ class _AddEquipmentSheetState extends ConsumerState<AddEquipmentSheet> {
   Future<void> _uploadPhoto() async {
     final bytes = _pickedBytes;
     final mimeType = _pickedMimeType;
-    if (bytes == null || mimeType == null || _busy) return;
+    final path = _pickedPath;
+    if (bytes == null || mimeType == null || path == null || _busy) return;
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      final photo = await ref
-          .read(technicianRepositoryProvider)
-          .uploadJobPhoto(
-            widget.jobId,
-            bytes: bytes,
+      // Task 1.13b3b: through the outbox, like the evidence screen. Online
+      // the photo confirms right away and its storage key comes back; with
+      // no signal it is saved on the phone and the unit save queues behind
+      // it. Deliberately NOT invalidating jobDetailProvider here: that
+      // would put the whole job screen into its loading state underneath
+      // this open sheet. The nameplate photo is kind OTHER, so it does not
+      // affect the before/after photo rules.
+      final result = await ref
+          .read(technicianWritesProvider)
+          .addPhoto(
+            jobId: widget.jobId,
+            jobLabel: _jobLabel,
+            sourcePath: path,
             mimeType: mimeType,
+            kind: 'OTHER',
+            sizeBytes: bytes.length,
             caption: 'Equipment nameplate',
           );
-      if (photo.objectKey.isEmpty) {
-        throw StateError('Confirmed photo has no storage key');
-      }
-      // Deliberately NOT invalidating jobDetailProvider here: that would put
-      // the whole job screen into its loading state underneath this open
-      // sheet. The nameplate photo is kind OTHER, so it does not affect the
-      // before/after photo rules; the evidence count refreshes with the
-      // screen's next normal refresh.
       if (!mounted) return;
-      setState(() {
-        _photoKey = photo.objectKey;
-        _step = _Step.details;
-      });
+      switch (result) {
+        case OutboxSent(:final response):
+          if (response is! String || response.isEmpty) {
+            throw StateError('Confirmed photo has no storage key');
+          }
+          setState(() {
+            _photoKey = response;
+            _queuedPhotoKey = null;
+            _step = _Step.details;
+          });
+        case OutboxQueued(:final item):
+          setState(() {
+            _photoKey = null;
+            _queuedPhotoKey = item.key;
+            _step = _Step.details;
+          });
+        case OutboxFailed(:final item):
+          setState(
+            () => _error = item.failureReason == OutboxFailureReason.fileMissing
+                ? kPhotoMissingMessage
+                : kFailedUpdateMessage,
+          );
+      }
     } catch (e) {
       if (mounted) {
         setState(
@@ -175,18 +231,26 @@ class _AddEquipmentSheetState extends ConsumerState<AddEquipmentSheet> {
     }
   }
 
+  // Retaking or skipping after a photo was queued leaves that photo in the
+  // queue: it still lands on the job when signal returns, exactly as an
+  // already-uploaded photo stays on the job today. It just stops being
+  // this unit's nameplate photo.
   void _skipPhoto() => setState(() {
     _photoKey = null;
+    _queuedPhotoKey = null;
     _pickedBytes = null;
     _pickedMimeType = null;
+    _pickedPath = null;
     _error = null;
     _step = _Step.details;
   });
 
   void _retakePhoto() => setState(() {
     _photoKey = null;
+    _queuedPhotoKey = null;
     _pickedBytes = null;
     _pickedMimeType = null;
+    _pickedPath = null;
     _error = null;
     _step = _Step.photo;
   });
@@ -209,18 +273,46 @@ class _AddEquipmentSheetState extends ConsumerState<AddEquipmentSheet> {
       _busy = true;
       _error = null;
     });
+    final label =
+        '${_makeController.text.trim()} ${_modelController.text.trim()}'.trim();
     try {
-      final unit = await ref
-          .read(equipmentRepositoryProvider)
-          .createForJob(
-            widget.jobId,
+      final result = await ref
+          .read(technicianWritesProvider)
+          .addEquipment(
+            jobId: widget.jobId,
+            jobLabel: _jobLabel,
             type: _typeController.text,
             make: _makeController.text,
             model: _modelController.text,
             serialNumber: _serialController.text,
             nameplatePhotoKey: _photoKey,
+            nameplatePhotoItemKey: _queuedPhotoKey,
           );
-      if (mounted) Navigator.of(context).pop(unit);
+      if (!mounted) return;
+      switch (result) {
+        case OutboxSent(:final response):
+          Navigator.of(context).pop(
+            AddEquipmentResult(
+              unit: response is Map<String, dynamic>
+                  ? Equipment.fromJson(response)
+                  : null,
+              label: label,
+            ),
+          );
+        case OutboxQueued():
+          Navigator.of(
+            context,
+          ).pop(AddEquipmentResult(queued: true, label: label));
+        case OutboxFailed(:final item):
+          setState(
+            () => _error =
+                item.failureReason == OutboxFailureReason.dependencyFailed
+                ? 'The nameplate photo could not be sent, so the unit was '
+                      'not saved. Retake the photo, or save the unit without '
+                      'it.'
+                : kFailedUpdateMessage,
+          );
+      }
     } catch (e) {
       if (mounted) {
         setState(
@@ -339,14 +431,17 @@ class _AddEquipmentSheetState extends ConsumerState<AddEquipmentSheet> {
       const SizedBox(height: 4),
       Text('Confirm the unit', style: AeraTypography.h3.copyWith(fontSize: 18)),
       const SizedBox(height: 8),
-      if (_photoKey != null)
+      if (_photoKey != null || _queuedPhotoKey != null)
         Row(
           children: [
             const Icon(Icons.check_circle, size: 18, color: AeraColors.success),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Nameplate photo saved to this job',
+                _photoKey != null
+                    ? 'Nameplate photo saved to this job'
+                    : 'Nameplate photo saved on your phone — it will send '
+                          "when you're back online",
                 style: AeraTypography.bodySm.copyWith(
                   color: AeraColors.inkSoft,
                 ),
@@ -573,8 +668,7 @@ class _AddOfficeEquipmentSheetState
     final today = DateTime.now();
     final picked = await showDatePicker(
       context: context,
-      initialDate:
-          DateTime.tryParse(_installDateController.text) ?? today,
+      initialDate: DateTime.tryParse(_installDateController.text) ?? today,
       firstDate: DateTime(1950),
       lastDate: today,
       // Installs are often years back: start from the year list.
@@ -582,9 +676,8 @@ class _AddOfficeEquipmentSheetState
     );
     if (picked == null || !mounted) return;
     setState(
-      () => _installDateController.text = DateFormat(
-        'yyyy-MM-dd',
-      ).format(picked),
+      () =>
+          _installDateController.text = DateFormat('yyyy-MM-dd').format(picked),
     );
   }
 

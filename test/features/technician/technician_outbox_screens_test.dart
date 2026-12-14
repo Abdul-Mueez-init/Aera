@@ -4,6 +4,7 @@ import 'package:aera/core/network/api_client.dart';
 import 'package:aera/features/equipment/data/equipment_repository.dart';
 import 'package:aera/features/jobs/data/jobs_repository.dart';
 import 'package:aera/features/technician/complete_job_screen.dart';
+import 'package:aera/features/technician/job_brief_screen.dart';
 import 'package:aera/features/technician/outbox/job_outbox.dart';
 import 'package:aera/features/technician/outbox/job_outbox_provider.dart';
 import 'package:aera/features/technician/outbox/outbox_item.dart';
@@ -368,6 +369,79 @@ void main() {
 
       expect(find.text('A completion summary is required'), findsOneWidget);
       expect(env.server.attempts, isEmpty);
+    });
+  });
+
+  group('job brief: EN_ROUTE', () {
+    Future<void> pumpBrief(WidgetTester tester, _Env env) async {
+      await _tallScreen(tester);
+      final router = GoRouter(
+        initialLocation: '/brief',
+        routes: [
+          GoRoute(
+            path: '/brief',
+            builder: (_, _) => const JobBriefScreen(jobId: 'job-1'),
+          ),
+          GoRoute(
+            path: '/technician/jobs/:jobId/en-route',
+            builder: (_, _) =>
+                const Scaffold(body: Center(child: Text('En route screen'))),
+          ),
+        ],
+      );
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: env.overrides,
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    Future<void> startJob(WidgetTester tester) async {
+      await tester.ensureVisible(find.text('Start Job — En Route'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Start Job — En Route'));
+      // Bounded pumps so the SnackBar is still on screen to assert.
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+
+    testWidgets(
+      'offline: queued, saved message, en-route screen, job NOT reloaded',
+      (tester) async {
+        final env = _Env();
+        await pumpBrief(tester, env);
+        final reloadsBefore = env.repo.getJobCalls;
+
+        await startJob(tester);
+
+        expect(find.text('En route screen'), findsOneWidget);
+        expect(find.text(kSavedOnPhoneMessage), findsOneWidget);
+        expect(env.repo.getJobCalls, reloadsBefore);
+        final queued = env.store.data[_scope]!.single;
+        expect(queued.kind, 'status');
+        expect(queued.summary, 'On the way');
+        expect(queued.path, '/api/v1/jobs/job-1/status');
+        expect(queued.body, {'status': 'EN_ROUTE'});
+      },
+    );
+
+    testWidgets('online: sent, en-route screen, job reloaded as before', (
+      tester,
+    ) async {
+      final env = _Env();
+      env.server.online = true;
+      await pumpBrief(tester, env);
+      final reloadsBefore = env.repo.getJobCalls;
+
+      await startJob(tester);
+
+      expect(find.text('En route screen'), findsOneWidget);
+      expect(find.text(kSavedOnPhoneMessage), findsNothing);
+      expect(env.store.data[_scope], isEmpty);
+      expect(env.repo.getJobCalls, greaterThan(reloadsBefore));
+      expect(env.server.attempts.single.body, {'status': 'EN_ROUTE'});
     });
   });
 }

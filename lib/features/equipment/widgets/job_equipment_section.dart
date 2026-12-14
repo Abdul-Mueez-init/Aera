@@ -5,6 +5,7 @@ import '../../../core/theme/aera_colors.dart';
 import '../../../core/theme/aera_typography.dart';
 import '../../../core/widgets/aera_button.dart';
 import '../../../core/widgets/aera_card.dart';
+import '../../technician/outbox/job_outbox.dart';
 import '../data/equipment_repository.dart';
 import '../providers/equipment_provider.dart';
 import 'add_equipment_sheet.dart';
@@ -33,8 +34,13 @@ class _JobEquipmentSectionState extends ConsumerState<JobEquipmentSection> {
   /// with the server list (deduplicated by id) once the refetch lands.
   final List<Equipment> _added = [];
 
+  /// Units saved on the phone offline (task 1.13b3b), by plain-words label.
+  /// Shown as waiting so the technician does not add the same unit twice;
+  /// hidden once a unit with that label is on the server list.
+  final List<String> _queuedLabels = [];
+
   Future<void> _addUnit() async {
-    final unit = await showModalBottomSheet<Equipment>(
+    final result = await showModalBottomSheet<AddEquipmentResult>(
       context: context,
       isScrollControlled: true,
       // Accidental swipes/taps must not discard half-entered details; the
@@ -44,13 +50,31 @@ class _JobEquipmentSectionState extends ConsumerState<JobEquipmentSection> {
       backgroundColor: Colors.transparent,
       builder: (_) => AddEquipmentSheet(jobId: widget.jobId),
     );
-    if (unit == null || !mounted) return;
-    setState(() => _added.add(unit));
+    if (result == null || !mounted) return;
+    if (result.queued) {
+      // Saved only: refreshing now would fail without a connection. The
+      // pending-updates banner on the work screen carries the count.
+      setState(() => _queuedLabels.add(result.label));
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text(kSavedOnPhoneMessage)));
+      return;
+    }
+    final unit = result.unit;
+    if (unit != null) setState(() => _added.add(unit));
     ref.invalidate(jobEquipmentProvider(widget.jobId));
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(const SnackBar(content: Text('Unit added')));
   }
+
+  List<String> _waitingLabels(List<Equipment> fromServer) => [
+    for (final label in _queuedLabels)
+      if (!fromServer.any(
+        (unit) => '${unit.make} ${unit.model}'.trim() == label,
+      ))
+        label,
+  ];
 
   List<Equipment> _merged(List<Equipment> fromServer) => [
     ...fromServer,
@@ -62,7 +86,8 @@ class _JobEquipmentSectionState extends ConsumerState<JobEquipmentSection> {
     final units = ref.watch(jobEquipmentProvider(widget.jobId));
     final count = units.valueOrNull == null
         ? null
-        : _merged(units.valueOrNull!).length;
+        : _merged(units.valueOrNull!).length +
+              _waitingLabels(units.valueOrNull!).length;
 
     return AeraCard(
       padding: const EdgeInsets.all(16),
@@ -102,15 +127,18 @@ class _JobEquipmentSectionState extends ConsumerState<JobEquipmentSection> {
                   onPressed: () =>
                       ref.invalidate(jobEquipmentProvider(widget.jobId)),
                 ),
-                if (_added.isNotEmpty) ...[
+                if (_added.isNotEmpty || _queuedLabels.isNotEmpty) ...[
                   const SizedBox(height: 12),
                   for (final unit in _added) _UnitRow(unit: unit),
+                  for (final label in _queuedLabels)
+                    _WaitingUnitRow(label: label),
                 ],
               ],
             ),
             data: (items) {
               final all = _merged(items);
-              if (all.isEmpty) {
+              final waiting = _waitingLabels(items);
+              if (all.isEmpty && waiting.isEmpty) {
                 return Text(
                   widget.canAdd
                       ? 'No units on file for this address yet. Add the one '
@@ -122,7 +150,10 @@ class _JobEquipmentSectionState extends ConsumerState<JobEquipmentSection> {
               }
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
-                children: [for (final unit in all) _UnitRow(unit: unit)],
+                children: [
+                  for (final unit in all) _UnitRow(unit: unit),
+                  for (final label in waiting) _WaitingUnitRow(label: label),
+                ],
               );
             },
           ),
@@ -174,6 +205,34 @@ class _UnitRow extends StatelessWidget {
             const SizedBox(height: 2),
             Text('Serial: ${unit.serialNumber}', style: AeraTypography.bodySm),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// A unit saved on the phone that has not reached the server yet.
+class _WaitingUnitRow extends StatelessWidget {
+  const _WaitingUnitRow({required this.label});
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            label,
+            style: AeraTypography.bodyMedium.copyWith(
+              fontWeight: FontWeight.w600,
+              color: AeraColors.ink,
+            ),
+          ),
+          const SizedBox(height: 2),
+          Text('Waiting to send', style: AeraTypography.bodySm),
         ],
       ),
     );

@@ -1,11 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:aera/core/network/api_client.dart';
 import 'package:aera/core/network/api_response.dart';
 import 'package:aera/features/equipment/data/equipment_repository.dart';
 import 'package:aera/features/equipment/widgets/add_equipment_sheet.dart';
 import 'package:aera/features/equipment/widgets/job_equipment_section.dart';
+import 'package:aera/features/jobs/data/jobs_repository.dart';
+import 'package:aera/features/technician/outbox/job_outbox.dart';
+import 'package:aera/features/technician/outbox/job_outbox_provider.dart';
+import 'package:aera/features/technician/outbox/outbox_item.dart';
+import 'package:aera/features/technician/outbox/outbox_store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -69,6 +75,56 @@ class _FakeEquipmentRepository extends EquipmentRepository {
       serialNumber: serialNumber,
     );
   }
+}
+
+class _MemoryOutboxStore implements OutboxStore {
+  final Map<String, List<OutboxItem>> data = {};
+
+  @override
+  Future<List<OutboxItem>> load(String scope) async =>
+      List.of(data[scope] ?? const []);
+
+  @override
+  Future<void> save(String scope, List<OutboxItem> items) async {
+    data[scope] = List.of(items);
+  }
+}
+
+/// The outbox's server for the add-unit sheet (task 1.13b3b: the sheet
+/// saves through the outbox, not the equipment repository). Records the
+/// writes it accepted; queued errors are thrown first, in order.
+class _FakeOutboxServer {
+  final List<OutboxItem> accepted = [];
+  final List<Object> errors = [];
+
+  Future<dynamic> call(OutboxItem item) async {
+    if (errors.isNotEmpty) throw errors.removeAt(0);
+    accepted.add(item);
+    return {
+      'id': 'new-1',
+      'type': item.body['type'],
+      'make': item.body['make'],
+      'model': item.body['model'],
+      'serialNumber': item.body['serialNumber'],
+      'nameplatePhotoKey': item.body['nameplatePhotoKey'],
+    };
+  }
+}
+
+class _FakeJobsRepository extends JobsRepository {
+  _FakeJobsRepository() : super(ApiClient(baseUrl: 'http://test.local'));
+
+  @override
+  Future<Job> getJob(String jobId) async => Job.fromJson({
+    'id': jobId,
+    'jobNumber': 101,
+    'serviceType': 'AC repair',
+    'problemDescription': 'No cooling',
+    'status': 'IN_PROGRESS',
+    'type': 'REPAIR',
+    'customer': {'id': 'c-1', 'firstName': 'Jim', 'lastName': 'Halpert'},
+    'serviceAddress': {'id': 'addr-1'},
+  });
 }
 
 Widget _host(_FakeEquipmentRepository repo, Widget child) => ProviderScope(
@@ -265,11 +321,16 @@ void main() {
   });
 
   group('AddEquipmentSheet', () {
+    late _FakeOutboxServer server;
+    late _MemoryOutboxStore store;
+
     Future<void> openSheet(
       WidgetTester tester,
       _FakeEquipmentRepository repo,
-      void Function(Equipment?) onResult,
+      void Function(AddEquipmentResult?) onResult,
     ) async {
+      server = _FakeOutboxServer();
+      store = _MemoryOutboxStore();
       tester.view.physicalSize = const Size(800, 2400);
       tester.view.devicePixelRatio = 1.0;
       addTearDown(tester.view.resetPhysicalSize);
@@ -277,14 +338,22 @@ void main() {
 
       await tester.pumpWidget(
         ProviderScope(
-          overrides: [equipmentRepositoryProvider.overrideWithValue(repo)],
+          overrides: [
+            equipmentRepositoryProvider.overrideWithValue(repo),
+            jobsRepositoryProvider.overrideWithValue(_FakeJobsRepository()),
+            jobOutboxProvider.overrideWith(
+              (ref) =>
+                  JobOutbox(store: store, scope: 's', send: server.call),
+            ),
+          ],
           child: MaterialApp(
             home: Builder(
               builder: (context) => Scaffold(
                 body: Center(
                   child: ElevatedButton(
                     onPressed: () async {
-                      final unit = await showModalBottomSheet<Equipment>(
+                      final unit =
+                          await showModalBottomSheet<AddEquipmentResult>(
                         context: context,
                         isScrollControlled: true,
                         builder: (_) => const AddEquipmentSheet(jobId: 'job-1'),
@@ -329,68 +398,69 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Type, make and model are required.'), findsOneWidget);
-      expect(repo.created, isEmpty);
+      expect(server.accepted, isEmpty);
     });
 
     testWidgets('saves the unit and closes with the created unit', (
       tester,
     ) async {
       final repo = _FakeEquipmentRepository();
-      Equipment? result;
+      AddEquipmentResult? result;
       await openSheet(tester, repo, (unit) => result = unit);
       await goToDetailsAndFill(tester);
 
       await tester.tap(find.text('Save unit'));
       await tester.pumpAndSettle();
 
-      expect(repo.created, hasLength(1));
-      expect(repo.created.single['jobId'], 'job-1');
-      expect(repo.created.single['type'], 'AC unit');
-      expect(repo.created.single['make'], 'Carrier');
-      expect(repo.created.single['model'], '24ACC636A003');
-      expect(repo.created.single['serialNumber'], 'SN-123');
-      expect(repo.created.single['nameplatePhotoKey'], isNull);
-      expect(result?.id, 'new-1');
+      expect(server.accepted, hasLength(1));
+      final sent = server.accepted.single;
+      expect(sent.kind, 'equipment');
+      expect(sent.path, '/api/v1/jobs/job-1/equipment');
+      expect(sent.body['type'], 'AC unit');
+      expect(sent.body['make'], 'Carrier');
+      expect(sent.body['model'], '24ACC636A003');
+      expect(sent.body['serialNumber'], 'SN-123');
+      expect(sent.body.containsKey('nameplatePhotoKey'), isFalse);
+      expect(result?.queued, isFalse);
+      expect(result?.unit?.id, 'new-1');
       expect(find.text('Confirm the unit'), findsNothing);
     });
 
-    testWidgets('no connection: nothing saved, input kept, retry works', (
-      tester,
-    ) async {
-      final repo = _FakeEquipmentRepository()
-        ..createErrors.add(TimeoutException('POST request timed out'));
-      Equipment? result;
-      await openSheet(tester, repo, (unit) => result = unit);
-      await goToDetailsAndFill(tester);
+    testWidgets(
+      'no connection: unit saved on the phone, sheet closes as queued',
+      (tester) async {
+        final repo = _FakeEquipmentRepository();
+        AddEquipmentResult? result;
+        await openSheet(tester, repo, (unit) => result = unit);
+        server.errors.add(const SocketException('offline'));
+        await goToDetailsAndFill(tester);
 
-      await tester.tap(find.text('Save unit'));
-      await tester.pumpAndSettle();
+        await tester.tap(find.text('Save unit'));
+        await tester.pumpAndSettle();
 
-      expect(find.textContaining('No connection'), findsOneWidget);
-      expect(find.textContaining('The unit was not saved.'), findsOneWidget);
-      expect(find.text('Confirm the unit'), findsOneWidget); // sheet stays open
-      expect(find.text('Carrier'), findsOneWidget); // entries kept
-      expect(result, isNull);
-
-      await tester.tap(find.text('Save unit'));
-      await tester.pumpAndSettle();
-
-      expect(repo.created, hasLength(2));
-      expect(result?.id, 'new-1');
-    });
+        expect(find.text('Confirm the unit'), findsNothing);
+        expect(result?.queued, isTrue);
+        expect(result?.label, 'Carrier 24ACC636A003');
+        expect(server.accepted, isEmpty);
+        final queued = store.data['s']!.single;
+        expect(queued.kind, 'equipment');
+        expect(queued.isPending, isTrue);
+        expect(queued.body['make'], 'Carrier');
+      },
+    );
 
     testWidgets('shows the server message when the API rejects the save', (
       tester,
     ) async {
-      final repo = _FakeEquipmentRepository()
-        ..createErrors.add(
-          const ApiException(
-            statusCode: 422,
-            code: 'EQUIPMENT_INVALID_PHOTO',
-            message: 'Nameplate photo must be a photo uploaded to this job',
-          ),
-        );
+      final repo = _FakeEquipmentRepository();
       await openSheet(tester, repo, (_) {});
+      server.errors.add(
+        const ApiException(
+          statusCode: 422,
+          code: 'EQUIPMENT_INVALID_PHOTO',
+          message: 'Nameplate photo must be a photo uploaded to this job',
+        ),
+      );
       await goToDetailsAndFill(tester);
 
       await tester.tap(find.text('Save unit'));
