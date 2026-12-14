@@ -1,6 +1,7 @@
 import 'package:aera/core/router/route_guard.dart';
 import 'package:aera/features/customers/data/customers_repository.dart';
 import 'package:aera/features/jobs/data/jobs_repository.dart';
+import 'package:aera/features/technician/cache/cached_read.dart';
 import 'package:aera/features/technician/providers/technician_provider.dart';
 import 'package:aera/features/technician/technician_home_screen.dart';
 import 'package:flutter/material.dart';
@@ -66,7 +67,9 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            technicianTodayProvider.overrideWith((ref) async => <Job>[]),
+            technicianTodayProvider.overrideWith(
+              (ref) async => CachedRead<List<Job>>.live(<Job>[]),
+            ),
           ],
           child: const MaterialApp(home: TechnicianHomeScreen()),
         ),
@@ -112,7 +115,9 @@ void main() {
       await tester.pumpWidget(
         ProviderScope(
           overrides: [
-            technicianTodayProvider.overrideWith((ref) async => [dummyJob]),
+            technicianTodayProvider.overrideWith(
+              (ref) async => CachedRead<List<Job>>.live([dummyJob]),
+            ),
           ],
           child: const MaterialApp(home: TechnicianHomeScreen()),
         ),

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../providers/technician_read_refresh.dart';
 import 'job_outbox.dart';
 import 'job_outbox_provider.dart';
 
@@ -16,6 +17,12 @@ const Duration kOutboxSyncInterval = Duration(seconds: 30);
 /// queue is read then), and every [kOutboxSyncInterval] while something is
 /// waiting. The fourth trigger from the task — right after a direct send —
 /// lives in `TechnicianWrites`.
+///
+/// Task 1.13c-2b: it also refreshes the technician reads (see
+/// [invalidateTechnicianReads]) on app resume, so a saved-copy banner clears
+/// once signal is back, and when a drain it ran empties the queue, so screens
+/// show the server's view of the replayed writes. Drains started elsewhere
+/// (after a direct send) do not refresh; their screens refresh themselves.
 class OutboxSync extends ConsumerStatefulWidget {
   const OutboxSync({super.key, required this.child});
 
@@ -46,12 +53,33 @@ class _OutboxSyncState extends ConsumerState<OutboxSync>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed) _drain();
+    if (state == AppLifecycleState.resumed) {
+      _refreshReads();
+      _drain();
+    }
+  }
+
+  void _refreshReads() {
+    if (!mounted) return;
+    invalidateTechnicianReads(ref.invalidate);
   }
 
   void _drain() {
     if (!mounted) return;
-    unawaited(ref.read(jobOutboxProvider.notifier).drain());
+    unawaited(_drainAndRefresh());
+  }
+
+  /// Sends what is waiting; when that empties the queue, refreshes the reads.
+  /// Waits for the saved queue to be read first, so "was something waiting"
+  /// is answered correctly at app start.
+  Future<void> _drainAndRefresh() async {
+    final outbox = ref.read(jobOutboxProvider.notifier);
+    await outbox.ready;
+    if (!mounted || !outbox.mounted) return;
+    final hadWaiting = outbox.pendingCount > 0;
+    await outbox.drain();
+    if (!mounted || !outbox.mounted) return;
+    if (hadWaiting && outbox.pendingCount == 0) _refreshReads();
   }
 
   void _keepTimerWhile(bool somethingIsWaiting) {

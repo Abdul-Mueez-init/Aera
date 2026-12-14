@@ -10,6 +10,7 @@ import '../../core/widgets/aera_card.dart';
 import '../../core/widgets/aera_status_chip.dart';
 import '../jobs/data/jobs_repository.dart';
 import 'providers/technician_provider.dart';
+import 'widgets/pending_updates_banner.dart' show StaleDataBanner;
 
 AeraStatusType _jobStatusType(String status) {
   switch (status) {
@@ -35,7 +36,8 @@ class TechnicianHomeScreen extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final date = ref.watch(selectedTechDateProvider);
-    final jobsAsync = ref.watch(technicianTodayProvider);
+    final todayRead = ref.watch(technicianTodayProvider);
+    final jobsAsync = todayRead.whenData((read) => read.value);
     final isToday = _isSameDay(date, DateTime.now());
 
     return Scaffold(
@@ -96,6 +98,12 @@ class TechnicianHomeScreen extends ConsumerWidget {
                 ),
               ),
             ),
+            // Task 1.13c-2b: says when the list is a saved copy.
+            if (todayRead.valueOrNull?.isStale ?? false)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                child: StaleDataBanner(reads: [todayRead.valueOrNull]),
+              ),
             Expanded(
               child: jobsAsync.when(
                 loading: () => const Center(child: CircularProgressIndicator()),

@@ -7,7 +7,8 @@ import '../../jobs/providers/jobs_provider.dart';
 import '../../technician/providers/technician_provider.dart';
 import '../../technician/cache/read_cache_store.dart';
 import '../../technician/cache/technician_read_cache.dart';
-import '../../technician/providers/technician_read_providers.dart' show readCacheStoreProvider;
+import '../../technician/providers/technician_read_providers.dart'
+    show readCacheStoreProvider;
 import '../../customers/providers/customers_provider.dart';
 import '../../invoices/providers/invoices_provider.dart';
 import '../../quotes/providers/quotes_provider.dart';
@@ -158,7 +159,6 @@ class AuthNotifier extends StateNotifier<AsyncValue<AuthSession?>> {
     _ref.invalidate(jobsListProvider);
     _ref.invalidate(requestsListProvider);
     _ref.invalidate(requestsQueryProvider);
-    _ref.invalidate(technicianTodayProvider);
     _ref.invalidate(customersListProvider);
     _ref.invalidate(invoicesListProvider);
     _ref.invalidate(quotesListProvider);

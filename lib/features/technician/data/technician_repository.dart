@@ -61,20 +61,27 @@ class TechnicianRepository {
   /// `GET /jobs/:jobId`, so plain `Job.fromJson` is safe here — no photos/
   /// parts/notes on this endpoint (those only appear on job detail), which
   /// `Job.fromJson` already defaults to empty lists for.
-  Future<List<Job>> getToday(DateTime date) async {
-    final formatted =
-        '${date.year.toString().padLeft(4, '0')}-'
-        '${date.month.toString().padLeft(2, '0')}-'
-        '${date.day.toString().padLeft(2, '0')}';
-    final res = await _client.get(
-      '/api/v1/jobs/today',
-      queryParameters: {'date': formatted},
-    );
-    final map = res as Map<String, dynamic>;
+  Future<List<Job>> getToday(DateTime date) async =>
+      parseToday(await getTodayJson(date));
+
+  /// The server's answer as sent, for the technician read cache.
+  Future<Object?> getTodayJson(DateTime date) => _client.get(
+    '/api/v1/jobs/today',
+    queryParameters: {'date': formatTodayDate(date)},
+  );
+
+  static List<Job> parseToday(Object? raw) {
+    final map = raw as Map<String, dynamic>;
     return (map['jobs'] as List<dynamic>)
         .map((j) => Job.fromJson(j as Map<String, dynamic>))
         .toList();
   }
+
+  /// `YYYY-MM-DD`: the `date` query value, and the cache key for that day.
+  static String formatTodayDate(DateTime date) =>
+      '${date.year.toString().padLeft(4, '0')}-'
+      '${date.month.toString().padLeft(2, '0')}-'
+      '${date.day.toString().padLeft(2, '0')}';
 
   /// Step 1 of the two-call photo flow: ask the backend for a signed,
   /// tenant-scoped Supabase Storage upload URL.

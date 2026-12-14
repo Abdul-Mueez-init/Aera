@@ -542,22 +542,25 @@ void main() {
         expect(other!.data, {'who': 'other account'});
       });
 
-      test('logout deletes them even when the server cannot be reached', () async {
-        final (container, cacheStore) = await signedIn(
-          mock: MockClient((request) async {
-            if (request.url.path == '/api/v1/auth/me') return _me();
-            throw http.ClientException('offline');
-          }),
-        );
+      test(
+        'logout deletes them even when the server cannot be reached',
+        () async {
+          final (container, cacheStore) = await signedIn(
+            mock: MockClient((request) async {
+              if (request.url.path == '/api/v1/auth/me') return _me();
+              throw http.ClientException('offline');
+            }),
+          );
 
-        await container.read(authNotifierProvider.notifier).logout();
+          await container.read(authNotifierProvider.notifier).logout();
 
-        expect(container.read(authNotifierProvider).value, isNull);
-        expect(
-          cacheStore.data.keys.where((k) => k.contains('.user-1_company-1.')),
-          isEmpty,
-        );
-      });
+          expect(container.read(authNotifierProvider).value, isNull);
+          expect(
+            cacheStore.data.keys.where((k) => k.contains('.user-1_company-1.')),
+            isEmpty,
+          );
+        },
+      );
 
       test('an expired session keeps the saved reads', () async {
         final (container, cacheStore) = await signedIn(
