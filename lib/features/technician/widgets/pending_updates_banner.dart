@@ -7,6 +7,7 @@ import '../../../core/theme/aera_typography.dart';
 import '../outbox/job_outbox.dart';
 import '../outbox/job_outbox_provider.dart';
 import '../outbox/outbox_item.dart';
+import '../outbox/outbox_photos.dart';
 import '../outbox/technician_writes.dart';
 
 /// Task 1.13b2 — what is still waiting on the phone for ONE job, shown at the
@@ -49,9 +50,11 @@ class PendingUpdatesBanner extends ConsumerWidget {
           background: AeraColors.warningSoft,
           icon: Icons.error_outline,
           iconColor: AeraColors.warning,
-          message: item.failureReason == OutboxFailureReason.expired
-              ? kExpiredUpdateMessage
-              : kFailedUpdateMessage,
+          message: switch (item.failureReason) {
+            OutboxFailureReason.expired => kExpiredUpdateMessage,
+            OutboxFailureReason.fileMissing => kPhotoMissingMessage,
+            _ => kFailedUpdateMessage,
+          },
           detail: item.summary.isEmpty
               ? null
               : '${item.summary} · ${item.jobLabel}',

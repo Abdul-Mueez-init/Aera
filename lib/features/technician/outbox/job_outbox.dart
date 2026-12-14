@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 import '../../../core/network/api_response.dart';
 import 'outbox_item.dart';
+import 'outbox_photos.dart';
 import 'outbox_store.dart';
 
 /// Task 1.13b — on-device outbox for job execution writes.
@@ -72,9 +73,14 @@ enum OutboxErrorKind {
 
   /// The server judged the write itself. Retrying cannot change the answer.
   rejected,
+
+  /// A queued photo's copy is gone from the phone. Retrying cannot bring it
+  /// back; the item is marked failed for the technician to discard.
+  fileMissing,
 }
 
 OutboxErrorKind classifyOutboxError(Object error) {
+  if (error is OutboxFileMissing) return OutboxErrorKind.fileMissing;
   if (error is ApiException) {
     final status = error.statusCode;
     if (status >= 200 && status < 300) return OutboxErrorKind.accepted;
@@ -145,7 +151,8 @@ class OutboxQueued extends OutboxSubmitResult {
   final OutboxItem item;
 }
 
-/// The write was queued behind earlier ones and the server then rejected it.
+/// The write was queued behind earlier ones and the server then rejected it,
+/// or it is a photo whose copy is no longer on the phone.
 class OutboxFailed extends OutboxSubmitResult {
   const OutboxFailed(this.item);
   final OutboxItem item;
@@ -158,9 +165,13 @@ class JobOutbox extends StateNotifier<OutboxState> {
     required OutboxSend send,
     bool enabled = true,
     DateTime Function()? clock,
+    OutboxFiles? files,
+    OutboxPhotoSender? photoSender,
   }) : _store = store,
        _scope = scope,
        _send = send,
+       _files = files,
+       _photoSender = photoSender,
        _enabled = enabled,
        _clock = clock ?? DateTime.now,
        super(const OutboxState()) {
@@ -170,6 +181,8 @@ class JobOutbox extends StateNotifier<OutboxState> {
   final OutboxStore _store;
   final String _scope;
   final OutboxSend _send;
+  final OutboxFiles? _files;
+  final OutboxPhotoSender? _photoSender;
   final bool _enabled;
   final DateTime Function() _clock;
 
@@ -216,18 +229,73 @@ class JobOutbox extends StateNotifier<OutboxState> {
       throw StateError('Outbox is not available while signed out');
     }
     await ready;
-
-    final item = OutboxItem(
-      key: generateIdempotencyKey(),
-      jobId: jobId,
-      jobLabel: jobLabel,
-      kind: kind,
-      summary: summary,
-      method: 'POST',
-      path: path,
-      body: body,
-      queuedAt: _clock(),
+    return _submitItem(
+      OutboxItem(
+        key: generateIdempotencyKey(),
+        jobId: jobId,
+        jobLabel: jobLabel,
+        kind: kind,
+        summary: summary,
+        method: 'POST',
+        path: path,
+        body: body,
+        queuedAt: _clock(),
+      ),
     );
+  }
+
+  /// Task 1.13b3a — saves a photo for sending. The picked file is copied into
+  /// app storage first (the picker's cache can be purged by the OS), then the
+  /// item is queued like any other write. Only the intent is queued; the
+  /// upload URL is asked for when the photo is actually sent.
+  ///
+  /// Results are the same as [submit]. Throws when the file cannot be copied
+  /// (nothing is queued then).
+  Future<OutboxSubmitResult> submitPhoto({
+    required String jobId,
+    required String jobLabel,
+    required String sourcePath,
+    required String mimeType,
+    required String kind,
+    required int sizeBytes,
+    String? caption,
+  }) async {
+    if (!_enabled) {
+      throw StateError('Outbox is not available while signed out');
+    }
+    final files = _files;
+    if (files == null) {
+      throw StateError('Photo storage is not available');
+    }
+    await ready;
+    final fileName = await files.save(
+      sourcePath,
+      extension: photoExtensionForMime(mimeType),
+    );
+    return _submitItem(
+      OutboxItem(
+        key: generateIdempotencyKey(),
+        jobId: jobId,
+        jobLabel: jobLabel,
+        kind: 'photo',
+        summary: 'Photo',
+        method: 'POST',
+        path: '/api/v1/jobs/$jobId/photos',
+        body: const {},
+        queuedAt: _clock(),
+        photo: OutboxPhoto(
+          fileName: fileName,
+          mimeType: mimeType,
+          kind: kind,
+          sizeBytes: sizeBytes,
+          caption: caption,
+        ),
+      ),
+    );
+  }
+
+  Future<OutboxSubmitResult> _submitItem(OutboxItem item) async {
+    final jobId = item.jobId;
     // A write goes straight out only when nothing for this job is waiting;
     // otherwise it must queue behind those writes to keep their order.
     final direct = state.pendingForJob(jobId).isEmpty;
@@ -247,7 +315,7 @@ class JobOutbox extends StateNotifier<OutboxState> {
       }
 
       try {
-        final response = await _send(item);
+        final response = await _dispatch(item);
         await _remove(item.key);
         return OutboxSent(response);
       } catch (error) {
@@ -257,10 +325,22 @@ class JobOutbox extends StateNotifier<OutboxState> {
             return const OutboxSent();
           case OutboxErrorKind.network:
             // Nothing was saved, so there is nothing to replay later.
-            if (!saved) rethrow;
-            final queued = item.copyWith(attempts: 1);
+            if (!saved) {
+              await _deleteLocalCopy(item);
+              rethrow;
+            }
+            // Re-read: a photo may have recorded its upload since.
+            final queued = (_byKey(item.key) ?? item).copyWith(attempts: 1);
             await _replace(queued);
             return OutboxQueued(queued);
+          case OutboxErrorKind.fileMissing:
+            final failed = (_byKey(item.key) ?? item).copyWith(
+              status: OutboxItemStatus.failed,
+              failureReason: OutboxFailureReason.fileMissing,
+              clearNextAttempt: true,
+            );
+            await _replace(failed);
+            return OutboxFailed(failed);
           case OutboxErrorKind.inProgress:
           case OutboxErrorKind.retryLater:
           case OutboxErrorKind.rejected:
@@ -271,6 +351,51 @@ class JobOutbox extends StateNotifier<OutboxState> {
     } finally {
       _inFlight.remove(item.key);
     }
+  }
+
+  /// Sends one item: photos in their three steps, everything else as the one
+  /// HTTP call it is.
+  Future<dynamic> _dispatch(OutboxItem item) {
+    if (item.photo == null) return _send(item);
+    return _sendPhoto(item);
+  }
+
+  /// presign -> upload -> confirm (with the item's own idempotency key).
+  ///
+  /// Once the bytes are uploaded their storage key is saved on the item, so a
+  /// retry of a confirm that got no answer sends the SAME body under the same
+  /// key. Before that point a retry simply asks for a fresh upload URL.
+  Future<dynamic> _sendPhoto(OutboxItem item) async {
+    final photo = item.photo!;
+    final files = _files;
+    final sender = _photoSender;
+    if (files == null || sender == null) {
+      throw StateError('Photo sending is not available');
+    }
+
+    var objectKey = photo.objectKey;
+    if (objectKey == null) {
+      final bytes = await files.read(photo.fileName);
+      if (bytes == null) throw const OutboxFileMissing();
+      final presigned = await sender.presign(item.jobId, photo.mimeType);
+      await sender.upload(
+        uploadUrl: presigned.uploadUrl,
+        bytes: bytes,
+        mimeType: photo.mimeType,
+      );
+      objectKey = presigned.objectKey;
+      final current = _byKey(item.key) ?? item;
+      await _replace(
+        current.copyWith(photo: photo.copyWith(objectKey: objectKey)),
+      );
+    }
+    await sender.confirm(item, objectKey: objectKey);
+    return null;
+  }
+
+  Future<void> _deleteLocalCopy(OutboxItem item) async {
+    final photo = item.photo;
+    if (photo != null) await _files?.delete(photo.fileName);
   }
 
   /// Sends waiting items in order. Safe to call from anywhere, any number of
@@ -323,7 +448,7 @@ class JobOutbox extends StateNotifier<OutboxState> {
 
       _inFlight.add(key);
       try {
-        await _send(item);
+        await _dispatch(item);
         await _remove(key);
       } catch (error) {
         final stop = await _afterFailedSend(item, error, now);
@@ -336,10 +461,12 @@ class JobOutbox extends StateNotifier<OutboxState> {
 
   /// Records what a failed replay means. Returns true when the run must stop.
   Future<bool> _afterFailedSend(
-    OutboxItem item,
+    OutboxItem attempted,
     Object error,
     DateTime now,
   ) async {
+    // Re-read: a photo may have recorded its upload during this attempt.
+    final item = _byKey(attempted.key) ?? attempted;
     switch (classifyOutboxError(error)) {
       case OutboxErrorKind.accepted:
         await _remove(item.key);
@@ -359,6 +486,15 @@ class JobOutbox extends StateNotifier<OutboxState> {
           ),
         );
         return true;
+      case OutboxErrorKind.fileMissing:
+        await _replace(
+          item.copyWith(
+            status: OutboxItemStatus.failed,
+            failureReason: OutboxFailureReason.fileMissing,
+            clearNextAttempt: true,
+          ),
+        );
+        return false;
       case OutboxErrorKind.rejected:
         await _replace(
           item.copyWith(
@@ -389,11 +525,16 @@ class JobOutbox extends StateNotifier<OutboxState> {
     return null;
   }
 
-  Future<bool> _remove(String key) =>
-      _mutate((items) => [
-        for (final item in items)
-          if (item.key != key) item,
-      ]);
+  /// Takes an item out of the queue. A photo's phone copy goes with it: this
+  /// runs after a confirmed send, a discard, or a rejected direct send.
+  Future<bool> _remove(String key) {
+    final gone = _byKey(key);
+    if (gone != null) unawaited(_deleteLocalCopy(gone));
+    return _mutate((items) => [
+      for (final item in items)
+        if (item.key != key) item,
+    ]);
+  }
 
   Future<bool> _replace(OutboxItem updated) => _mutate((items) => [
     for (final item in items)

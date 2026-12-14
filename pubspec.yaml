@@ -45,6 +45,9 @@ dependencies:
   # No image-capture package existed in the project before this — flagging
   # per rules.md §11 rather than adding it silently.
   image_picker: ^1.1.2
+  # Task 1.13b3a (approved): queued photos are copied into app storage so an
+  # OS cache purge cannot lose them before they are uploaded.
+  path_provider: ^2.1.5
   flutter_map: ^6.1.0
   latlong2: ^0.9.1
   geolocator: ^14.0.2

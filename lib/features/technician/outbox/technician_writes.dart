@@ -141,6 +141,28 @@ class TechnicianWrites {
     body: {'summary': summary.trim(), 'autoInvoice': autoInvoice},
   );
 
+  /// Task 1.13b3a — a job photo. [sourcePath] is the picker's file; the
+  /// outbox copies it into app storage before anything is sent.
+  Future<OutboxSubmitResult> addPhoto({
+    required String jobId,
+    required String jobLabel,
+    required String sourcePath,
+    required String mimeType,
+    required String kind,
+    required int sizeBytes,
+    String? caption,
+  }) => _track(
+    () => _outbox.submitPhoto(
+      jobId: jobId,
+      jobLabel: jobLabel,
+      sourcePath: sourcePath,
+      mimeType: mimeType,
+      kind: kind,
+      sizeBytes: sizeBytes,
+      caption: caption,
+    ),
+  );
+
   Future<OutboxSubmitResult> _submit({
     required String jobId,
     required String jobLabel,
@@ -148,17 +170,23 @@ class TechnicianWrites {
     required String summary,
     required String path,
     required Map<String, dynamic> body,
-  }) async {
+  }) => _track(
+    () => _outbox.submit(
+      jobId: jobId,
+      jobLabel: jobLabel,
+      kind: kind,
+      summary: summary,
+      path: path,
+      body: body,
+    ),
+  );
+
+  Future<OutboxSubmitResult> _track(
+    Future<OutboxSubmitResult> Function() write,
+  ) async {
     final OutboxSubmitResult result;
     try {
-      result = await _outbox.submit(
-        jobId: jobId,
-        jobLabel: jobLabel,
-        kind: kind,
-        summary: summary,
-        path: path,
-        body: body,
-      );
+      result = await write();
     } catch (_) {
       // The server answered, so the connection works: send what is waiting.
       _drainIfWaiting();

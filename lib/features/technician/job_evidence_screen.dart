@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
-import '../../core/network/api_response.dart';
 import '../../core/theme/aera_colors.dart';
 import '../../core/theme/aera_radii.dart';
 import '../../core/theme/aera_typography.dart';
@@ -14,6 +13,10 @@ import '../../core/widgets/aera_card.dart';
 import '../../core/widgets/aera_text_field.dart';
 import '../jobs/providers/jobs_provider.dart';
 import 'data/technician_repository.dart';
+import 'outbox/job_outbox.dart';
+import 'outbox/outbox_item.dart';
+import 'outbox/outbox_photos.dart';
+import 'outbox/technician_writes.dart';
 import 'providers/technician_provider.dart';
 
 enum _EvidenceKind { before, after, other }
@@ -94,46 +97,68 @@ class _JobEvidenceScreenState extends ConsumerState<JobEvidenceScreen> {
     });
 
     try {
-      final repo = ref.read(technicianRepositoryProvider);
-      final presigned = await repo.presignPhoto(widget.jobId, mimeType);
-      await repo.uploadPhotoBytes(
-        uploadUrl: presigned.uploadUrl,
-        bytes: bytes,
-        mimeType: mimeType,
-      );
-      await repo.confirmPhoto(
-        widget.jobId,
-        objectKey: presigned.objectKey,
-        mimeType: mimeType,
-        sizeBytes: bytes.length,
-        kind: _kind.apiValue,
-        caption: _captionController.text,
-      );
+      // Task 1.13b3a: the photo goes through the outbox. Online it is sent
+      // right away exactly as before (presign, upload, confirm); with no
+      // signal it is kept on the phone and sent later.
+      final result = await ref
+          .read(technicianWritesProvider)
+          .addPhoto(
+            jobId: widget.jobId,
+            jobLabel: outboxJobLabel(
+              ref.read(jobDetailProvider(widget.jobId)).value,
+            ),
+            sourcePath: file.path,
+            mimeType: mimeType,
+            kind: _kind.apiValue,
+            sizeBytes: bytes.length,
+            caption: _captionController.text,
+          );
 
-      ref.invalidate(jobDetailProvider(widget.jobId));
-      ref.invalidate(technicianTodayProvider);
-
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Photo uploaded')));
-        setState(() {
-          _picked = null;
-          _pickedBytes = null;
-          _captionController.clear();
-        });
+      switch (result) {
+        case OutboxSent():
+          ref.invalidate(jobDetailProvider(widget.jobId));
+          ref.invalidate(technicianTodayProvider);
+          _photoDone('Photo uploaded');
+        case OutboxQueued():
+          // Saved only: refreshing now would fail without a connection.
+          _photoDone(kSavedOnPhoneMessage);
+        case OutboxFailed(:final item):
+          // Earlier waiting writes for this job did get through on the way.
+          ref.invalidate(jobDetailProvider(widget.jobId));
+          ref.invalidate(technicianTodayProvider);
+          if (mounted) {
+            setState(() {
+              _error = item.failureReason == OutboxFailureReason.fileMissing
+                  ? kPhotoMissingMessage
+                  : kFailedUpdateMessage;
+            });
+          }
       }
     } catch (e) {
       if (mounted) {
         setState(() {
-          _error = e is ApiException
-              ? e.message
-              : 'Upload failed. Check your connection and try again.';
+          _error = writeErrorMessage(
+            e,
+            fallback: 'Upload failed. Check your connection and try again.',
+          );
         });
       }
     } finally {
       if (mounted) setState(() => _uploading = false);
     }
+  }
+
+  /// Shows [message] and clears the picked photo, ready for the next one.
+  void _photoDone(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+    setState(() {
+      _picked = null;
+      _pickedBytes = null;
+      _captionController.clear();
+    });
   }
 
   @override

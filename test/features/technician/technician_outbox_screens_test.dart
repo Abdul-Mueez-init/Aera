@@ -7,6 +7,7 @@ import 'package:aera/features/technician/complete_job_screen.dart';
 import 'package:aera/features/technician/outbox/job_outbox.dart';
 import 'package:aera/features/technician/outbox/job_outbox_provider.dart';
 import 'package:aera/features/technician/outbox/outbox_item.dart';
+import 'package:aera/features/technician/outbox/outbox_photos.dart';
 import 'package:aera/features/technician/outbox/outbox_store.dart';
 import 'package:aera/features/technician/outbox/technician_writes.dart';
 import 'package:aera/features/technician/work_in_progress_screen.dart';
@@ -274,6 +275,25 @@ void main() {
         [for (final i in env.store.data[_scope]!) i.key],
         ['old', 'other-job'],
       );
+    });
+  });
+
+  group('work screen: photo banner', () {
+    testWidgets('a photo whose copy is gone says so and can be discarded',
+        (tester) async {
+      final env = _Env(
+        seeded: [
+          _item(
+            'photo',
+            status: OutboxItemStatus.failed,
+            reason: OutboxFailureReason.fileMissing,
+          ),
+        ],
+      );
+      await _pumpWork(tester, env);
+
+      expect(find.text(kPhotoMissingMessage), findsOneWidget);
+      expect(find.text('Discard'), findsOneWidget);
     });
   });
 

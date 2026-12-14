@@ -15,6 +15,91 @@ enum OutboxFailureReason {
   /// Older than the server's idempotency window, so a replay could no longer
   /// be matched to an earlier attempt and might run twice.
   expired,
+
+  /// A queued photo's copy is gone from the phone, so there is nothing left
+  /// to upload. Only the technician can retake it.
+  fileMissing,
+}
+
+/// The photo part of a queued photo write. Holds the intent only: where the
+/// phone's own copy lives and what to confirm with, never a presigned URL
+/// (those expire; a fresh one is asked for at sync time).
+class OutboxPhoto {
+  const OutboxPhoto({
+    required this.fileName,
+    required this.mimeType,
+    required this.kind,
+    required this.sizeBytes,
+    this.caption,
+    this.objectKey,
+  });
+
+  /// Name of the copy inside the app's own photo folder (not a full path:
+  /// the app's storage location can change between app updates).
+  final String fileName;
+  final String mimeType;
+
+  /// `BEFORE` / `AFTER` / `OTHER`, as the confirm call sends it.
+  final String kind;
+  final int sizeBytes;
+  final String? caption;
+
+  /// Storage key of the bytes once they are uploaded. From then on the
+  /// confirm call is retried with exactly this key, so the replay body never
+  /// changes under its idempotency key.
+  final String? objectKey;
+
+  OutboxPhoto copyWith({String? objectKey}) => OutboxPhoto(
+    fileName: fileName,
+    mimeType: mimeType,
+    kind: kind,
+    sizeBytes: sizeBytes,
+    caption: caption,
+    objectKey: objectKey ?? this.objectKey,
+  );
+
+  /// The body of `POST /jobs/:jobId/photos` (same shape as
+  /// `TechnicianRepository.confirmPhoto`).
+  Map<String, dynamic> confirmBody(String objectKey) => {
+    'objectKey': objectKey,
+    'mimeType': mimeType,
+    'sizeBytes': sizeBytes,
+    'kind': kind,
+    if (caption != null && caption!.trim().isNotEmpty)
+      'caption': caption!.trim(),
+  };
+
+  Map<String, dynamic> toJson() => {
+    'fileName': fileName,
+    'mimeType': mimeType,
+    'kind': kind,
+    'sizeBytes': sizeBytes,
+    'caption': caption,
+    'objectKey': objectKey,
+  };
+
+  static OutboxPhoto? tryParse(Object? json) {
+    if (json is! Map<String, dynamic>) return null;
+    final fileName = json['fileName'];
+    final mimeType = json['mimeType'];
+    final kind = json['kind'];
+    final sizeBytes = json['sizeBytes'];
+    if (fileName is! String ||
+        fileName.isEmpty ||
+        mimeType is! String ||
+        kind is! String ||
+        sizeBytes is! int) {
+      return null;
+    }
+    return OutboxPhoto(
+      fileName: fileName,
+      mimeType: mimeType,
+      kind: kind,
+      sizeBytes: sizeBytes,
+      caption: json['caption'] as String?,
+      objectKey: json['objectKey'] as String?,
+    );
+  }
 }
 
 /// One job-execution write waiting to reach the server.
@@ -38,6 +123,7 @@ class OutboxItem {
     this.nextAttemptAt,
     this.failureReason,
     this.failureCode,
+    this.photo,
   });
 
   /// The `Idempotency-Key` header value (a UUID). Stable for the item's life.
@@ -69,6 +155,10 @@ class OutboxItem {
   /// Server error code of a rejection, kept for debugging. Never shown.
   final String? failureCode;
 
+  /// Set only on photo items (kind `photo`). Items saved by earlier app
+  /// versions have none and are sent as plain POSTs, as before.
+  final OutboxPhoto? photo;
+
   bool get isPending => status == OutboxItemStatus.pending;
   bool get isFailed => status == OutboxItemStatus.failed;
 
@@ -79,6 +169,7 @@ class OutboxItem {
     bool clearNextAttempt = false,
     OutboxFailureReason? failureReason,
     String? failureCode,
+    OutboxPhoto? photo,
   }) {
     return OutboxItem(
       key: key,
@@ -97,6 +188,7 @@ class OutboxItem {
           : (nextAttemptAt ?? this.nextAttemptAt),
       failureReason: failureReason ?? this.failureReason,
       failureCode: failureCode ?? this.failureCode,
+      photo: photo ?? this.photo,
     );
   }
 
@@ -115,6 +207,7 @@ class OutboxItem {
     'nextAttemptAt': nextAttemptAt?.toUtc().toIso8601String(),
     'failureReason': failureReason?.name,
     'failureCode': failureCode,
+    if (photo != null) 'photo': photo!.toJson(),
   };
 
   /// Returns null for anything that is not a complete, well-formed item, so
@@ -139,6 +232,12 @@ class OutboxItem {
     }
     final status = OutboxItemStatus.values.asNameMap()[json['status']];
     if (status == null) return null;
+    // No `photo` key = an item saved before photos could be queued. A key
+    // that is present but unreadable drops the item: sending it as a plain
+    // POST would be wrong.
+    final rawPhoto = json['photo'];
+    final photo = rawPhoto == null ? null : OutboxPhoto.tryParse(rawPhoto);
+    if (rawPhoto != null && photo == null) return null;
     return OutboxItem(
       key: key,
       jobId: jobId,
@@ -154,6 +253,7 @@ class OutboxItem {
       nextAttemptAt: DateTime.tryParse('${json['nextAttemptAt']}'),
       failureReason: OutboxFailureReason.values.asNameMap()[json['failureReason']],
       failureCode: json['failureCode'] as String?,
+      photo: photo,
     );
   }
 }
