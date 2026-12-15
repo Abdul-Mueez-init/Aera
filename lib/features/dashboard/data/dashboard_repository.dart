@@ -239,6 +239,114 @@ class Alert {
   );
 }
 
+/// One technician's (or the unassigned bucket's) line in the owner report.
+class OwnerRevenueRow {
+  const OwnerRevenueRow({
+    this.technicianId,
+    required this.name,
+    required this.collectedMinor,
+    required this.jobsCompleted,
+    required this.callbacksAttributed,
+  });
+
+  final String? technicianId;
+  final String name;
+
+  /// Net of refunds, minor units as a string (may be negative).
+  final String collectedMinor;
+  final int jobsCompleted;
+
+  /// Callbacks on jobs this technician did originally. Its denominator is
+  /// not [jobsCompleted] (different jobs, different period), so never divide.
+  final int callbacksAttributed;
+
+  factory OwnerRevenueRow.fromJson(
+    Map<String, dynamic> json, {
+    String? fallbackName,
+  }) => OwnerRevenueRow(
+    technicianId: json['technicianId'] as String?,
+    name: json['technicianName'] as String? ?? fallbackName ?? '',
+    collectedMinor: json['collectedMinor']?.toString() ?? '0',
+    jobsCompleted: json['jobsCompleted'] as int? ?? 0,
+    callbacksAttributed: json['callbacksAttributed'] as int? ?? 0,
+  );
+}
+
+/// `GET /api/v1/reports/owner-summary` (OWNER only).
+class OwnerSummary {
+  const OwnerSummary({
+    required this.days,
+    required this.currency,
+    required this.technicians,
+    required this.unassigned,
+    required this.callbackRate,
+    required this.callbacks,
+    required this.completedJobs,
+    required this.renewalsDue,
+    required this.averageTicketMinor,
+    required this.collectedMinor,
+    required this.unsoldQuotesCount,
+    required this.unsoldQuotesValueMinor,
+    required this.excludedOtherCurrencyCount,
+  });
+
+  final int days;
+  final String currency;
+  final List<OwnerRevenueRow> technicians;
+  final OwnerRevenueRow unassigned;
+
+  /// Fraction 0..1, or null when no job was completed in the period.
+  final double? callbackRate;
+  final int callbacks;
+  final int completedJobs;
+
+  /// Right-now number (next 30 days), not tied to the period.
+  final int renewalsDue;
+
+  /// Null when no job was completed in the period.
+  final String? averageTicketMinor;
+
+  /// Total collected in the period (the average ticket's numerator).
+  final String collectedMinor;
+
+  /// Right-now numbers (quotes waiting today), not tied to the period.
+  final int unsoldQuotesCount;
+  final String unsoldQuotesValueMinor;
+  final int excludedOtherCurrencyCount;
+
+  factory OwnerSummary.fromJson(Map<String, dynamic> json) {
+    final period = json['period'] as Map<String, dynamic>? ?? const {};
+    final perTech = json['revenuePerTech'] as Map<String, dynamic>? ?? const {};
+    final counts = json['callbackCounts'] as Map<String, dynamic>? ?? const {};
+    final basis =
+        json['averageTicketBasis'] as Map<String, dynamic>? ?? const {};
+    final quotes = json['unsoldQuotes'] as Map<String, dynamic>? ?? const {};
+    return OwnerSummary(
+      days: period['days'] as int? ?? 30,
+      currency: json['currency'] as String? ?? '',
+      technicians:
+          (perTech['technicians'] as List<dynamic>?)
+              ?.map((t) => OwnerRevenueRow.fromJson(t as Map<String, dynamic>))
+              .toList() ??
+          const [],
+      unassigned: OwnerRevenueRow.fromJson(
+        perTech['unassigned'] as Map<String, dynamic>? ?? const {},
+        fallbackName: 'Not tied to a technician',
+      ),
+      callbackRate: (json['callbackRate'] as num?)?.toDouble(),
+      callbacks: counts['callbacks'] as int? ?? 0,
+      completedJobs: counts['completedJobs'] as int? ?? 0,
+      renewalsDue: json['renewalsDue'] as int? ?? 0,
+      averageTicketMinor: json['averageTicketMinor']?.toString(),
+      collectedMinor: basis['collectedMinor']?.toString() ?? '0',
+      unsoldQuotesCount: quotes['count'] as int? ?? 0,
+      unsoldQuotesValueMinor: quotes['totalValueMinor']?.toString() ?? '0',
+      excludedOtherCurrencyCount:
+          json['excludedOtherCurrencyCount'] as int? ?? 0,
+    );
+  }
+}
+
 class DashboardRepository {
   DashboardRepository(this._client);
 
@@ -260,5 +368,15 @@ class DashboardRepository {
   Future<DashboardAlerts> getAlerts() async {
     final res = await _client.get('/api/v1/dashboard/alerts');
     return DashboardAlerts.fromJson(res as Map<String, dynamic>);
+  }
+
+  /// OWNER only — the backend rejects every other role, so callers must not
+  /// request this for them. [days] must be one of 1, 3, 7, 30, 60, 90, 180, 365.
+  Future<OwnerSummary> getOwnerSummary({int days = 30}) async {
+    final res = await _client.get(
+      '/api/v1/reports/owner-summary',
+      queryParameters: {'days': days.toString()},
+    );
+    return OwnerSummary.fromJson(res as Map<String, dynamic>);
   }
 }

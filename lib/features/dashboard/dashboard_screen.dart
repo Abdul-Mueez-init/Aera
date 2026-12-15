@@ -11,6 +11,7 @@ import 'data/dashboard_repository.dart';
 import 'providers/dashboard_provider.dart';
 import 'providers/get_started_provider.dart';
 import 'widgets/get_started_checklist.dart';
+import 'widgets/owner_numbers_section.dart';
 
 String _formatMoney(String totalMinor, String currency) {
   final minor = int.tryParse(totalMinor) ?? 0;
@@ -48,6 +49,8 @@ class DashboardScreen extends ConsumerWidget {
     final summaryAsync = ref.watch(dashboardSummaryProvider);
     final alertsAsync = ref.watch(dashboardAlertsProvider);
     final todayAsync = ref.watch(dashboardTodayProvider(50));
+    // The owner report API is OWNER-only: other roles never build the section.
+    final isOwner = ref.watch(currentRoleProvider) == 'OWNER';
 
     final greeting =
         '${_greetingForHour(DateTime.now().hour)}${user != null && user.firstName.isNotEmpty ? ', ${user.firstName}' : ''}';
@@ -163,6 +166,7 @@ class DashboardScreen extends ConsumerWidget {
             ref.invalidate(dashboardTodayProvider(50));
             ref.invalidate(dashboardAlertsProvider);
             ref.invalidate(getStartedProvider);
+            if (isOwner) ref.invalidate(ownerSummaryProvider);
           },
           child: ListView(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -203,6 +207,9 @@ class DashboardScreen extends ConsumerWidget {
 
               // Get Started Checklist for new companies
               const GetStartedChecklist(),
+
+              // Owner only: the five numbers + money by technician.
+              if (isOwner) const OwnerNumbersSection(),
 
               // Operational Metrics Grid
               summaryAsync.when(
