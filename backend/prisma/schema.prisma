@@ -839,6 +839,8 @@ model Job {
   reviewedAt              DateTime?
   reviewNote              String?
   sourceQuoteId           String?                 @unique @db.Uuid
+  // Task 1.14b — the earlier job this one is a callback (rework) for.
+  callbackOfJobId         String?                 @db.Uuid
   assignedTechnicianId    String?                 @db.Uuid
   jobNumber               Int
   serviceType             String
@@ -882,6 +884,12 @@ model Job {
   reviewer                User?                   @relation("JobReviewers", fields: [reviewedBy], references: [id], onDelete: SetNull)
   agreementVisits         ServiceAgreementVisit[]
 
+  // NoAction, not Restrict: an original still cannot be deleted on its own, but
+  // a company delete or bulk delete removing both rows in one statement works.
+  callbackOf              Job?                    @relation("JobCallbacks", fields: [callbackOfJobId, companyId], references: [id, companyId], onDelete: NoAction)
+  callbacks               Job[]                   @relation("JobCallbacks")
+
+  @@index([companyId, callbackOfJobId])
   @@unique([companyId, jobNumber])
   @@unique([id, companyId])
   @@index([companyId, status, scheduledStart])

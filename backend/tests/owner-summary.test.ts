@@ -112,6 +112,7 @@ function createJob(
     technicianId?: string;
     completedAt?: Date;
     sourceQuoteId?: string;
+    callbackOfJobId?: string;
   },
 ) {
   return prisma.job.create({
@@ -125,6 +126,7 @@ function createJob(
       completedAt: data.completedAt,
       assignedTechnicianId: data.technicianId,
       sourceQuoteId: data.sourceQuoteId,
+      callbackOfJobId: data.callbackOfJobId,
     },
   });
 }
@@ -343,19 +345,22 @@ describe("GET /api/v1/reports/owner-summary", () => {
         technicianName: "Bob Tech",
         collectedMinor: "29500",
         jobsCompleted: 1,
+        callbacksAttributed: 0,
       },
       {
         technicianId: alice,
         technicianName: "Alice Tech",
         collectedMinor: "11000",
         jobsCompleted: 2,
+        callbacksAttributed: 0,
       },
     ]);
     expect(data.revenuePerTech.unassigned).toEqual({
       collectedMinor: "950",
       jobsCompleted: 1,
+      callbacksAttributed: 0,
     });
-    expect(data.callbackRate).toBeNull();
+    expect(data.callbackRate).toBe(0);
     expect(data.renewalsDue).toBe(2);
     // 41450 / 4 = 10362.5, rounded away from zero.
     expect(data.averageTicketBasis).toEqual({
@@ -365,6 +370,55 @@ describe("GET /api/v1/reports/owner-summary", () => {
     expect(data.averageTicketMinor).toBe("10363");
     expect(data.unsoldQuotes).toEqual({ count: 2, totalValueMinor: "3300" });
     expect(data.excludedOtherCurrencyCount).toBe(2);
+  });
+
+  it("charges callbacks to the original job's technician", async () => {
+    const owner = await registerOwner("callbacks");
+    const { companyId } = owner;
+    const target = await createCustomer(companyId);
+    const alice = await createTechnician("Alice");
+    const bob = await createTechnician("Bob");
+    const recent = utcDayStart(1);
+    const old = utcDayStart(40);
+
+    // Alice's original is older than the period; she has nothing else in it.
+    const aliceOriginal = await createJob(companyId, target, {
+      technicianId: alice,
+      completedAt: old,
+    });
+    const noTechOriginal = await createJob(companyId, target, {
+      completedAt: old,
+    });
+    for (const original of [aliceOriginal, noTechOriginal]) {
+      await createJob(companyId, target, {
+        technicianId: bob,
+        completedAt: recent,
+        callbackOfJobId: original.id,
+      });
+    }
+    await createJob(companyId, target, {
+      technicianId: bob,
+      completedAt: recent,
+    });
+    // Neither an unfinished callback nor one finished before the period counts.
+    await createJob(companyId, target, {
+      technicianId: bob,
+      callbackOfJobId: aliceOriginal.id,
+    });
+    await createJob(companyId, target, {
+      technicianId: bob,
+      completedAt: old,
+      callbackOfJobId: aliceOriginal.id,
+    });
+
+    const { data } = (await summary(owner.token, "?days=7")).body;
+    expect(data.callbackCounts).toEqual({ callbacks: 2, completedJobs: 3 });
+    expect(data.callbackRate).toBe(2 / 3);
+    expect(data.revenuePerTech.technicians).toMatchObject([
+      { technicianId: alice, jobsCompleted: 0, callbacksAttributed: 1 },
+      { technicianId: bob, jobsCompleted: 3, callbacksAttributed: 0 },
+    ]);
+    expect(data.revenuePerTech.unassigned.callbacksAttributed).toBe(1);
   });
 
   it("includes the first instant of the period and excludes the one before", async () => {
@@ -390,9 +444,14 @@ describe("GET /api/v1/reports/owner-summary", () => {
       period: { days: 30 },
       revenuePerTech: {
         technicians: [],
-        unassigned: { collectedMinor: "0", jobsCompleted: 0 },
+        unassigned: {
+          collectedMinor: "0",
+          jobsCompleted: 0,
+          callbacksAttributed: 0,
+        },
       },
       callbackRate: null,
+      callbackCounts: { callbacks: 0, completedJobs: 0 },
       renewalsDue: 0,
       averageTicketMinor: null,
       unsoldQuotes: { count: 0, totalValueMinor: "0" },

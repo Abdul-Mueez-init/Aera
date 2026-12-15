@@ -57,8 +57,16 @@ export const completionRequirements: Record<
 > = {
   DIAGNOSTIC: { minBeforePhotos: 0, minAfterPhotos: 0, findingRequired: true },
   REPAIR: { minBeforePhotos: 1, minAfterPhotos: 1, findingRequired: false },
-  INSTALLATION: { minBeforePhotos: 1, minAfterPhotos: 1, findingRequired: false },
-  MAINTENANCE: { minBeforePhotos: 0, minAfterPhotos: 0, findingRequired: false },
+  INSTALLATION: {
+    minBeforePhotos: 1,
+    minAfterPhotos: 1,
+    findingRequired: false,
+  },
+  MAINTENANCE: {
+    minBeforePhotos: 0,
+    minAfterPhotos: 0,
+    findingRequired: false,
+  },
   OTHER: { minBeforePhotos: 0, minAfterPhotos: 0, findingRequired: false },
 };
 export type JobPriorityValue = "LOW" | "NORMAL" | "HIGH" | "URGENT";
@@ -73,6 +81,7 @@ export interface JobInput {
   priority?: JobPriorityValue;
   serviceRequestId?: string;
   type?: "DIAGNOSTIC" | "REPAIR" | "INSTALLATION" | "MAINTENANCE" | "OTHER";
+  callbackOfJobId?: string | null;
 }
 
 export interface JobFilters {
@@ -140,6 +149,7 @@ function jobSelect() {
     completedAt: true,
     completionSummary: true,
     type: true,
+    callbackOfJobId: true,
     reviewState: true,
     reviewedAt: true,
     reviewNote: true,
@@ -231,6 +241,7 @@ function technicianJobSelect() {
     completedAt: true,
     completionSummary: true,
     type: true,
+    callbackOfJobId: true,
     reviewState: true,
     reviewedAt: true,
     reviewNote: true,
@@ -323,6 +334,50 @@ async function assertJobReferences(companyId: string, input: JobInput) {
   }
 }
 
+/**
+ * A callback must point at a COMPLETED job of the same customer. Completed
+ * jobs are immutable, so the original's customer and technician cannot change
+ * afterwards, and two jobs can never be callbacks of each other.
+ */
+async function assertCallbackOriginal(
+  companyId: string,
+  originalJobId: string,
+  callback: { id?: string; customerId: string },
+) {
+  if (originalJobId === callback.id) {
+    throw new AppError(
+      "JOB_CALLBACK_SELF",
+      "A job cannot be a callback of itself",
+      422,
+    );
+  }
+  const original = await prisma.job.findFirst({
+    where: { id: originalJobId, companyId },
+    select: { customerId: true, status: true },
+  });
+  if (!original) {
+    throw new AppError(
+      "JOB_CALLBACK_NOT_FOUND",
+      "The earlier job was not found",
+      422,
+    );
+  }
+  if (original.customerId !== callback.customerId) {
+    throw new AppError(
+      "JOB_CALLBACK_CUSTOMER_MISMATCH",
+      "The earlier job belongs to a different customer",
+      422,
+    );
+  }
+  if (original.status !== "COMPLETED") {
+    throw new AppError(
+      "JOB_CALLBACK_NOT_COMPLETED",
+      "A callback can only be for a completed job",
+      422,
+    );
+  }
+}
+
 export async function listJobs(context: AuthContext, filters: JobFilters) {
   const where = {
     ...jobAccessWhere(context),
@@ -357,6 +412,13 @@ export async function listJobs(context: AuthContext, filters: JobFilters) {
 
 export async function createJob(context: AuthContext, input: JobInput) {
   await assertJobReferences(context.companyId, input);
+  if (input.callbackOfJobId) {
+    await assertCallbackOriginal(
+      context.companyId,
+      input.callbackOfJobId,
+      input,
+    );
+  }
 
   return prisma.$transaction(async (transaction) => {
     let serviceRequestId = input.serviceRequestId;
@@ -423,6 +485,7 @@ export async function createJob(context: AuthContext, input: JobInput) {
         priority: input.priority ?? "NORMAL",
         serviceRequestId,
         type: input.type ?? "OTHER",
+        callbackOfJobId: input.callbackOfJobId,
       },
       select: jobSelect(),
     });
@@ -605,7 +668,12 @@ export async function updateJob(
 ) {
   const current = await prisma.job.findFirst({
     where: { id: jobId, companyId: context.companyId },
-    select: { status: true, customerId: true, serviceAddressId: true },
+    select: {
+      status: true,
+      customerId: true,
+      serviceAddressId: true,
+      callbackOfJobId: true,
+    },
   });
   if (!current) {
     throw new AppError("RESOURCE_NOT_FOUND", "Job not found", 404);
@@ -649,11 +717,31 @@ export async function updateJob(
     }
   }
 
+  // Re-checked when the customer moves too, so a kept link cannot go stale.
+  const callbackOfJobId =
+    input.callbackOfJobId === undefined
+      ? current.callbackOfJobId
+      : input.callbackOfJobId;
+  if (callbackOfJobId && (input.callbackOfJobId || input.customerId)) {
+    await assertCallbackOriginal(context.companyId, callbackOfJobId, {
+      id: jobId,
+      customerId,
+    });
+  }
+
   // Guard with the status validated above: a concurrent complete/cancel
-  // between the read and this write must win, not be overwritten.
+  // between the read and this write must win, not be overwritten. The same
+  // applies to the customer and callback link, which are validated together.
   const result = await prisma.job.updateMany({
-    where: { id: jobId, companyId: context.companyId, status: current.status },
+    where: {
+      id: jobId,
+      companyId: context.companyId,
+      status: current.status,
+      customerId: current.customerId,
+      callbackOfJobId: current.callbackOfJobId,
+    },
     data: {
+      ...(input.callbackOfJobId !== undefined ? { callbackOfJobId } : {}),
       ...(input.customerId ? { customerId } : {}),
       ...(input.serviceAddressId ? { serviceAddressId } : {}),
       ...(input.serviceType ? { serviceType: input.serviceType.trim() } : {}),

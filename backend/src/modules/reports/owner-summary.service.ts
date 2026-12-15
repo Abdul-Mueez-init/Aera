@@ -23,6 +23,7 @@ interface MoneyMovement {
 interface TechnicianTotals {
   collectedMinor: bigint;
   jobsCompleted: number;
+  callbacksAttributed: number;
 }
 
 /**
@@ -149,25 +150,32 @@ export async function getOwnerSummary(companyId: string, days: number) {
   const currency = company.defaultCurrency;
   const period = reportPeriod(days, timezone);
 
-  const [movements, completedGroups, renewals, quotes] = await Promise.all([
-    listMovements(companyId, period),
-    prisma.job.groupBy({
-      by: ["assignedTechnicianId"],
-      where: {
+  const completedInPeriod = {
+    companyId,
+    status: "COMPLETED" as const,
+    completedAt: { gte: period.from, lte: period.to },
+  };
+
+  const [movements, completedGroups, callbackJobs, renewals, quotes] =
+    await Promise.all([
+      listMovements(companyId, period),
+      prisma.job.groupBy({
+        by: ["assignedTechnicianId"],
+        where: completedInPeriod,
+        _count: { _all: true },
+      }),
+      prisma.job.findMany({
+        where: { ...completedInPeriod, callbackOfJobId: { not: null } },
+        select: { callbackOf: { select: { assignedTechnicianId: true } } },
+      }),
+      listRenewalsDue({
         companyId,
-        status: "COMPLETED",
-        completedAt: { gte: period.from, lte: period.to },
-      },
-      _count: { _all: true },
-    }),
-    listRenewalsDue({
-      companyId,
-      withinDays: RENEWAL_WINDOW_DAYS,
-      page: 1,
-      pageSize: 1,
-    }),
-    unansweredQuotes(companyId, currency, period.to),
-  ]);
+        withinDays: RENEWAL_WINDOW_DAYS,
+        page: 1,
+        pageSize: 1,
+      }),
+      unansweredQuotes(companyId, currency, period.to),
+    ]);
 
   // Amounts in another currency cannot be added up; they are counted instead.
   const inCurrency = movements.filter((item) => item.currency === currency);
@@ -177,7 +185,11 @@ export async function getOwnerSummary(companyId: string, days: number) {
   const totalsFor = (technicianId: string | null) => {
     let entry = totals.get(technicianId);
     if (!entry) {
-      entry = { collectedMinor: 0n, jobsCompleted: 0 };
+      entry = {
+        collectedMinor: 0n,
+        jobsCompleted: 0,
+        callbacksAttributed: 0,
+      };
       totals.set(technicianId, entry);
     }
     return entry;
@@ -192,6 +204,12 @@ export async function getOwnerSummary(companyId: string, days: number) {
   for (const group of completedGroups) {
     completedJobs += group._count._all;
     totalsFor(group.assignedTechnicianId).jobsCompleted = group._count._all;
+  }
+
+  // A callback counts against whoever did the original job, not whoever came
+  // back to fix it.
+  for (const job of callbackJobs) {
+    totalsFor(job.callbackOf!.assignedTechnicianId).callbacksAttributed += 1;
   }
 
   const technicianIds = [...totals.keys()].filter((id) => id !== null);
@@ -229,10 +247,13 @@ export async function getOwnerSummary(companyId: string, days: number) {
       unassigned: {
         collectedMinor: (unassigned?.collectedMinor ?? 0n).toString(),
         jobsCompleted: unassigned?.jobsCompleted ?? 0,
+        callbacksAttributed: unassigned?.callbacksAttributed ?? 0,
       },
     },
-    // Not measurable until jobs can be linked as callbacks (task 1.14b).
-    callbackRate: null,
+    // A fraction from 0 to 1: completed callback jobs over completed jobs.
+    callbackRate:
+      completedJobs === 0 ? null : callbackJobs.length / completedJobs,
+    callbackCounts: { callbacks: callbackJobs.length, completedJobs },
     renewalsDue: renewals.meta.total,
     // Net money collected in the period over jobs completed in the period.
     // These need not be the same jobs, so short periods can look uneven;

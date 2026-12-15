@@ -65,6 +65,8 @@ const jobSchema = z.object({
   priority: z.enum(priorities).optional(),
   serviceRequestId: z.string().uuid().optional(),
   type: z.enum(jobTypes).optional(),
+  // null means "not a callback" and, on update, clears the link.
+  callbackOfJobId: z.string().uuid().nullable().optional(),
 });
 const updateJobSchema = jobSchema
   .partial()
