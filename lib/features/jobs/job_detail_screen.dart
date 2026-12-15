@@ -21,6 +21,7 @@ import '../invoices/data/invoices_repository.dart';
 import '../invoices/providers/invoices_provider.dart';
 import 'data/jobs_repository.dart' show Job, Technician, jobsRepositoryProvider;
 import 'providers/jobs_provider.dart';
+import 'widgets/job_callback_card.dart';
 import 'widgets/job_portal_card.dart';
 
 // Needed for technician list
@@ -1068,6 +1069,12 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
                 // audited override start for EN_ROUTE jobs.
                 if (canManagePortal) ...[
                   JobPortalCard(job: job, companyName: companyName),
+                  const SizedBox(height: 14),
+                ],
+
+                // Callback link (owner/dispatcher, open jobs only)
+                if (canEditJobCallback(role: role, status: job.status)) ...[
+                  JobCallbackCard(job: job),
                   const SizedBox(height: 14),
                 ],
 

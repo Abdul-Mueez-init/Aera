@@ -407,6 +407,7 @@ class Job {
     required this.priority,
     required this.status,
     this.type,
+    this.callbackOfJobId,
     this.reviewState,
     this.reviewNote,
     this.scheduledStart,
@@ -439,6 +440,10 @@ class Job {
   /// Phase 6 completion-review state (NOT_REQUIRED/PENDING/APPROVED/
   /// CHANGES_REQUESTED). Null on payloads that predate those columns.
   final String? type;
+
+  /// Earlier job this one is a callback for. Office responses only — the
+  /// backend omits it for technicians, so null here never means "verified none".
+  final String? callbackOfJobId;
   final String? reviewState;
   final String? reviewNote;
   final DateTime? scheduledStart;
@@ -470,6 +475,7 @@ class Job {
     priority: json['priority'] as String? ?? 'NORMAL',
     status: json['status'] as String? ?? 'NEW',
     type: json['type'] as String?,
+    callbackOfJobId: json['callbackOfJobId'] as String?,
     reviewState: json['reviewState'] as String?,
     reviewNote: json['reviewNote'] as String?,
     scheduledStart: json['scheduledStart'] != null
@@ -758,6 +764,17 @@ class JobsRepository {
 
   Future<Job> createJob(CreateJobInput input) async {
     final res = await _client.post('/api/v1/jobs', body: input.toJson());
+    return Job.fromJson(res as Map<String, dynamic>);
+  }
+
+  /// Links this job to an earlier COMPLETED job of the same customer, or
+  /// removes the link when [callbackOfJobId] is null. Sends the key
+  /// explicitly even when null: omitting it would mean "no change".
+  Future<Job> updateJobCallback(String jobId, String? callbackOfJobId) async {
+    final res = await _client.patch(
+      '/api/v1/jobs/$jobId',
+      body: {'callbackOfJobId': callbackOfJobId},
+    );
     return Job.fromJson(res as Map<String, dynamic>);
   }
 
