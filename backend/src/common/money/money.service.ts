@@ -171,3 +171,20 @@ export function minorToDecimalString(minor: bigint, scale: number = 2): string {
   const fraction = remainder.toString().padStart(scale, "0");
   return `${whole}.${fraction}`;
 }
+
+/**
+ * Integer division of a minor-unit amount, rounded half away from zero.
+ * Works for negative amounts (e.g. a period where refunds exceed payments).
+ *
+ * @param amountMinor - Amount in minor units
+ * @param divisor - A positive whole number
+ */
+export function divideMinorRounded(
+  amountMinor: bigint,
+  divisor: bigint,
+): bigint {
+  if (divisor <= 0n) throw new RangeError("divisor must be positive");
+  const magnitude = amountMinor < 0n ? -amountMinor : amountMinor;
+  const rounded = (magnitude * 2n + divisor) / (divisor * 2n);
+  return amountMinor < 0n ? -rounded : rounded;
+}

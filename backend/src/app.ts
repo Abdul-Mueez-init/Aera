@@ -21,6 +21,7 @@ import { jobRouter } from "./modules/jobs/job.routes.js";
 import { schedulingRouter } from "./modules/scheduling/scheduling.routes.js";
 import { bookingRouter } from "./modules/scheduling/booking.routes.js";
 import { quoteRouter } from "./modules/quotes/quote.routes.js";
+import { reportRouter } from "./modules/reports/report.routes.js";
 import { invoiceRouter } from "./modules/invoices/invoice.routes.js";
 import { portalRouter } from "./modules/portal/portal.routes.js";
 import { paymentWebhookRouter } from "./modules/payments/payment-webhook.routes.js";
@@ -181,6 +182,7 @@ export function buildApp() {
     app.use("/api/v1/booking", bookingRouter);
   }
   app.use("/api/v1/quotes", quoteRouter);
+  app.use("/api/v1/reports", reportRouter);
   app.use("/api/v1/invoices", invoiceRouter);
   app.use("/api/v1/portal", portalRouter);
   app.use("/api/v1/payments/sandbox", sandboxPaymentRouter);
