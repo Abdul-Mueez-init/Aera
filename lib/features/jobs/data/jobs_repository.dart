@@ -654,6 +654,7 @@ class CreateJobInput {
     required this.serviceType,
     required this.problemDescription,
     this.priority,
+    this.callbackOfJobId,
   });
 
   final String customerId;
@@ -662,12 +663,17 @@ class CreateJobInput {
   final String problemDescription;
   final String? priority;
 
+  /// Earlier COMPLETED job of the same customer this job is a callback for.
+  /// Null = not a callback; the key is then omitted (same as null server-side).
+  final String? callbackOfJobId;
+
   Map<String, dynamic> toJson() => {
     'customerId': customerId,
     'serviceAddressId': serviceAddressId,
     'serviceType': serviceType.trim(),
     'problemDescription': problemDescription.trim(),
     if (priority != null && priority!.isNotEmpty) 'priority': priority,
+    if (callbackOfJobId != null) 'callbackOfJobId': callbackOfJobId,
   };
 }
 

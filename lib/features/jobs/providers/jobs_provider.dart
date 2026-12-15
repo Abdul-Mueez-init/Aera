@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../customers/data/customers_repository.dart';
 import '../data/jobs_repository.dart';
 
 class JobsQuery {
@@ -81,3 +82,36 @@ final techniciansProvider = FutureProvider.autoDispose<List<Technician>>((
   final repo = ref.watch(jobsRepositoryProvider);
   return repo.listTechnicians();
 });
+
+/// How many earlier jobs the callback picker offers.
+const callbackCandidateLimit = 10;
+
+/// The newest [callbackCandidateLimit] COMPLETED jobs, newest first.
+/// Pure so it can be tested without a repository.
+List<CustomerJob> selectCallbackCandidates(
+  List<CustomerJob> jobs, {
+  int limit = callbackCandidateLimit,
+}) {
+  final completed = jobs.where((j) => j.status == 'COMPLETED').toList()
+    ..sort(
+      (a, b) => (b.completedAt ?? b.createdAt).compareTo(
+        a.completedAt ?? a.createdAt,
+      ),
+    );
+  return completed.take(limit).toList();
+}
+
+/// Earlier jobs a new job could be a callback for (office create form).
+///
+/// Reads `GET /customers/:id/jobs` (newest-created first, no status filter),
+/// so it fetches a wider page and filters to COMPLETED here. The server
+/// re-validates the choice (JOB_CALLBACK_*), so this list is a convenience,
+/// not the rule. Auto-disposed so a job completed elsewhere shows up on the
+/// next visit. Deliberately watches only the customers repository — nothing
+/// auth-related.
+final callbackCandidatesProvider = FutureProvider.autoDispose
+    .family<List<CustomerJob>, String>((ref, customerId) async {
+      final repo = ref.watch(customersRepositoryProvider);
+      final page = await repo.getCustomerJobs(customerId, pageSize: 50);
+      return selectCallbackCandidates(page.items);
+    });

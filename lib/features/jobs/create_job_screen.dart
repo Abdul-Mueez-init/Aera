@@ -12,6 +12,7 @@ import '../../core/widgets/aera_text_field.dart';
 import '../customers/providers/customers_provider.dart';
 import 'data/jobs_repository.dart';
 import 'providers/jobs_provider.dart';
+import 'widgets/callback_job_picker.dart';
 
 const _priorityOptions = <String, String>{
   'Urgent': 'URGENT',
@@ -40,6 +41,7 @@ class _CreateJobScreenState extends ConsumerState<CreateJobScreen> {
   String _selectedPriority = 'NORMAL';
   String? _customerId;
   String? _addressId;
+  String? _callbackOfJobId;
   bool _saving = false;
 
   @override
@@ -85,6 +87,7 @@ class _CreateJobScreenState extends ConsumerState<CreateJobScreen> {
               serviceType: title,
               problemDescription: problem,
               priority: _selectedPriority,
+              callbackOfJobId: _callbackOfJobId,
             ),
           );
 
@@ -98,9 +101,17 @@ class _CreateJobScreenState extends ConsumerState<CreateJobScreen> {
       }
     } on ApiException catch (e) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text(e.message)));
+        if (isJobCallbackLinkError(e.code)) {
+          // The chosen earlier job is not usable: drop it and refetch the list.
+          final customerId = _customerId;
+          setState(() => _callbackOfJobId = null);
+          if (customerId != null) {
+            ref.invalidate(callbackCandidatesProvider(customerId));
+          }
+        }
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(jobCallbackErrorMessage(e.code) ?? e.message)),
+        );
       }
     } catch (_) {
       if (mounted) {
@@ -224,6 +235,7 @@ class _CreateJobScreenState extends ConsumerState<CreateJobScreen> {
                           setState(() {
                             _customerId = value;
                             _addressId = null;
+                            _callbackOfJobId = null;
                           });
                         },
                       );
@@ -298,6 +310,17 @@ class _CreateJobScreenState extends ConsumerState<CreateJobScreen> {
                     ),
                   ],
                 ],
+              ),
+            ),
+            const SizedBox(height: 14),
+
+            // Optional callback link (office only; server re-validates)
+            AeraCard(
+              padding: const EdgeInsets.all(16),
+              child: CallbackJobPicker(
+                customerId: customerId,
+                selectedJobId: _callbackOfJobId,
+                onChanged: (value) => setState(() => _callbackOfJobId = value),
               ),
             ),
             const SizedBox(height: 14),
