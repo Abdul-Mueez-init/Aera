@@ -419,6 +419,9 @@ model Company {
   // Kept for backward compatibility with existing data. Will be dropped in a future migration.
   onboardingStep                Int                         @default(1)
   onboardingCompletedAt         DateTime?
+  /// Set once, when the starter pricebook is added. Never cleared, so owner
+  /// edits and deletions are not undone by a later seed.
+  pricebookSeededAt             DateTime?
   memberships                   CompanyMember[]
   refreshSessions               RefreshSession[]
   customers                     Customer[]
@@ -471,6 +474,7 @@ model Company {
   invoiceReminderClaims         InvoiceReminderClaim[]
   quoteAcceptances              QuoteAcceptance[]
   services                      CompanyService[]
+  pricebookItems                PricebookItem[]
   serviceZones                  CompanyServiceZone[]
   businessHours                 CompanyBusinessHours[]
   technicianWorkingHours        TechnicianWorkingHours[]
@@ -501,6 +505,28 @@ model CompanyService {
   @@unique([companyId, normalizedName])
   @@index([companyId, createdAt])
   @@map("company_services")
+}
+
+/// A priced line an office user can copy onto a quote. Separate from
+/// CompanyService: that is the service catalogue, which onboarding replaces.
+model PricebookItem {
+  id             String    @id @default(uuid()) @db.Uuid
+  companyId      String    @db.Uuid
+  name           String
+  description    String?
+  /// Minor units of Company.defaultCurrency. Never negative (DB check).
+  unitPriceMinor BigInt
+  category       String?
+  isActive       Boolean   @default(true)
+  sortOrder      Int       @default(0)
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  deletedAt      DateTime?
+  company        Company   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+
+  @@unique([id, companyId])
+  @@index([companyId, deletedAt, isActive, sortOrder])
+  @@map("pricebook_items")
 }
 
 model CompanyBusinessHours {

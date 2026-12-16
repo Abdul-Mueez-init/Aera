@@ -24,6 +24,7 @@ import { quoteRouter } from "./modules/quotes/quote.routes.js";
 import { reportRouter } from "./modules/reports/report.routes.js";
 import { invoiceRouter } from "./modules/invoices/invoice.routes.js";
 import { portalRouter } from "./modules/portal/portal.routes.js";
+import { pricebookRouter } from "./modules/pricebook/pricebook.routes.js";
 import { paymentWebhookRouter } from "./modules/payments/payment-webhook.routes.js";
 import { sandboxPaymentRouter } from "./modules/payments/sandbox.routes.js";
 import { notificationRouter } from "./modules/notifications/notification.routes.js";
@@ -185,6 +186,7 @@ export function buildApp() {
   app.use("/api/v1/reports", reportRouter);
   app.use("/api/v1/invoices", invoiceRouter);
   app.use("/api/v1/portal", portalRouter);
+  app.use("/api/v1/pricebook", pricebookRouter);
   app.use("/api/v1/payments/sandbox", sandboxPaymentRouter);
   app.use("/api/v1/notifications", notificationRouter);
   app.use("/api/v1/ai", aiRouter);

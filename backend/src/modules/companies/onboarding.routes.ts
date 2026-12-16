@@ -15,6 +15,7 @@ import {
   discoverNeighborhoods,
   locateCustomArea,
 } from "./osm-geo.service.js";
+import { seedStarterPricebook } from "../pricebook/pricebook.service.js";
 
 // Google Places/Geocoding can incur usage-based charges. Bound calls per
 // authenticated owner; do not key this by a submitted company ID.
@@ -471,6 +472,10 @@ router.post("/complete", async (request, response) => {
     await tx.companyService.createMany({
       data: prepared.map((service) => ({ companyId, ...service })),
     });
+
+    // Adds only, once per company: unlike zones and services above, the
+    // pricebook is never replaced.
+    await seedStarterPricebook(tx, companyId);
 
     return tx.company.findUniqueOrThrow({
       where: { id: companyId },
