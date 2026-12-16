@@ -1,6 +1,7 @@
 import { Router, type Response } from "express";
 import { z } from "zod";
 import { requireAuth, requireRole } from "../../common/auth/auth.middleware.js";
+import { getFollowUpQueue } from "./quote-follow-up.service.js";
 import {
   createQuote,
   getQuote,
@@ -58,6 +59,10 @@ const listSchema = z.object({
   page: z.coerce.number().int().positive().default(1),
   pageSize: z.coerce.number().int().positive().max(100).default(20),
 });
+const followUpSchema = z.object({
+  page: z.coerce.number().int().positive().default(1),
+  pageSize: z.coerce.number().int().positive().max(100).default(20),
+});
 const responseSchema = z.object({
   action: z.enum(["APPROVED", "DECLINED"]),
   // Phase 4.7: staff accept-on-behalf requires an audit reason.
@@ -91,6 +96,28 @@ router.get(
       data: await listQuotes(
         request.auth!,
         parsed.data.status as QuoteStatusValue | undefined,
+        parsed.data.page,
+        parsed.data.pageSize,
+      ),
+    });
+  },
+);
+
+// Task 1.16a — registered before "/:quoteId" so "follow-up-queue" is never
+// parsed as a quote id. Read-only; OWNER/DISPATCHER only (quotes carry pricing).
+router.get(
+  "/follow-up-queue",
+  requireAuth,
+  requireRole(...managerRoles),
+  async (request, response) => {
+    const parsed = followUpSchema.safeParse(request.query);
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+    response.status(200).json({
+      data: await getFollowUpQueue(
+        request.auth!,
         parsed.data.page,
         parsed.data.pageSize,
       ),
