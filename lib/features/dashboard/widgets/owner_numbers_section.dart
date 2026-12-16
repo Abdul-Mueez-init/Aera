@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import '../../../core/theme/aera_colors.dart';
 import '../../../core/theme/aera_radii.dart';
 import '../../../core/theme/aera_typography.dart';
@@ -106,7 +107,7 @@ class OwnerNumbersSection extends ConsumerWidget {
               ],
             ),
           ),
-          data: (summary) => _numbers(summary),
+          data: (summary) => _numbers(context, summary),
         ),
         const SizedBox(height: 20),
       ],
@@ -130,7 +131,7 @@ class OwnerNumbersSection extends ConsumerWidget {
     );
   }
 
-  Widget _numbers(OwnerSummary s) {
+  Widget _numbers(BuildContext context, OwnerSummary s) {
     final jobs = s.completedJobs;
     const noJobsText = 'No jobs finished';
     final techRows = [
@@ -192,6 +193,7 @@ class OwnerNumbersSection extends ConsumerWidget {
               ? 'Nothing waiting right now'
               : '${formatOwnerMoney(s.unsoldQuotesValueMinor, s.currency)} waiting now',
           icon: Icons.request_quote_outlined,
+          onTap: () => context.push('/quote-follow-ups'),
         ),
         if (s.excludedOtherCurrencyCount > 0) ...[
           const SizedBox(height: 8),

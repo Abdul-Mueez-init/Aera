@@ -123,6 +123,14 @@ class MoreScreen extends ConsumerWidget {
             subtitle: 'Create, send and track customer quotes',
             route: '/quotes',
           ),
+          if (role == 'OWNER' || role == 'DISPATCHER')
+            _navItem(
+              context,
+              icon: Icons.follow_the_signs_outlined,
+              title: 'Quotes to follow up',
+              subtitle: 'Unanswered or not yet invoiced',
+              route: '/quote-follow-ups',
+            ),
           _navItem(
             context,
             icon: Icons.receipt_long,

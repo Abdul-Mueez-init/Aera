@@ -44,6 +44,7 @@ import '../../features/invoices/create_invoice_screen.dart';
 
 import '../../features/quotes/quotes_screen.dart';
 import '../../features/quotes/quote_detail_screen.dart';
+import '../../features/quotes/quote_follow_up_screen.dart';
 import '../../features/invoices/invoices_screen.dart';
 import '../../features/invoices/invoice_disputes_screen.dart';
 import '../../features/invoices/invoice_detail_screen.dart';
@@ -262,6 +263,10 @@ final List<RouteBase> _staffRoutes = [
 
   // Commercial & Portals
   GoRoute(path: '/quotes', builder: (context, state) => const QuotesScreen()),
+  GoRoute(
+    path: '/quote-follow-ups',
+    builder: (context, state) => const QuoteFollowUpScreen(),
+  ),
   GoRoute(
     path: '/quotes/:quoteId',
     builder: (context, state) {
