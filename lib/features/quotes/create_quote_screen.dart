@@ -9,7 +9,10 @@ import '../../core/widgets/aera_app_bar.dart';
 import '../../core/widgets/aera_button.dart';
 import '../../core/widgets/aera_card.dart';
 import '../../core/widgets/aera_text_field.dart';
+import '../auth/providers/auth_provider.dart';
 import '../customers/providers/customers_provider.dart';
+import '../pricebook/data/pricebook_repository.dart';
+import '../pricebook/pricebook_screen.dart';
 import 'data/quotes_repository.dart';
 import 'providers/quotes_provider.dart';
 
@@ -47,6 +50,12 @@ class _DraftItem {
     }
     return null;
   }
+
+  /// Nothing has been typed into this line yet.
+  bool get isUntouched =>
+      descriptionController.text.trim().isEmpty &&
+      unitPriceController.text.trim().isEmpty &&
+      quantityController.text.trim() == '1';
 
   // Note: This preview uses Dart double for display only.
   // The server recomputes the authoritative total using exact BigInt arithmetic
@@ -134,6 +143,52 @@ class _CreateQuoteScreenState extends ConsumerState<CreateQuoteScreen> {
     if (_depositType == 'FIXED') return (raw * 100).round();
     // PERCENT: UI collects percent (e.g. 25), backend expects basis points.
     return (raw * 100).round();
+  }
+
+  /// Copies a pricebook item into a quote line. The price is copied as text
+  /// built from whole cents, so the quote gets exactly the listed amount.
+  Future<void> _addFromPricebook() async {
+    final picked = await showPricebookPicker(context);
+    if (picked == null || !mounted) return;
+
+    // Never relabel an amount as another currency.
+    if (picked.currency != _currency) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Your pricebook is in ${picked.currency} but this quote is in '
+            '$_currency. Change the quote currency to ${picked.currency} '
+            'first.',
+          ),
+        ),
+      );
+      return;
+    }
+
+    setState(() {
+      _DraftItem? line;
+      for (final existing in _items) {
+        if (existing.isUntouched) {
+          line = existing;
+          break;
+        }
+      }
+      if (line == null) {
+        line = _DraftItem();
+        _items.add(line);
+      }
+      line.descriptionController.text = _lineDescription(picked);
+      line.unitPriceController.text = formatMinorAmount(picked.unitPriceMinor);
+    });
+  }
+
+  /// Quote lines allow 240 characters: use the name alone if adding the
+  /// description would not fit.
+  String _lineDescription(PricebookItem item) {
+    final description = item.description;
+    if (description == null) return item.name;
+    final full = '${item.name} - $description';
+    return full.length <= 240 ? full : item.name;
   }
 
   Future<void> _submit() async {
@@ -235,6 +290,8 @@ class _CreateQuoteScreenState extends ConsumerState<CreateQuoteScreen> {
     // whose search/page state belongs to the Customers tab.
     final customersAsync = ref.watch(pickerCustomersProvider);
     final customerId = _customerId;
+    final role = ref.watch(currentRoleProvider);
+    final canSeePricebook = role == 'OWNER' || role == 'DISPATCHER';
 
     return Scaffold(
       backgroundColor: AeraColors.canvas,
@@ -574,6 +631,14 @@ class _CreateQuoteScreenState extends ConsumerState<CreateQuoteScreen> {
                 ),
               ],
             ),
+            if (canSeePricebook) ...[
+              const SizedBox(height: 4),
+              AeraButton(
+                text: 'Add from pricebook',
+                variant: AeraButtonVariant.outline,
+                onPressed: _saving ? null : _addFromPricebook,
+              ),
+            ],
             const SizedBox(height: 8),
 
             for (final item in _items)

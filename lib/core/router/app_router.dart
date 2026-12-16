@@ -66,6 +66,7 @@ import '../../features/settings/company_settings_screen.dart';
 import '../../features/team/team_screen.dart';
 import '../../features/accounting/accounting_screen.dart';
 import '../../features/more/more_screen.dart';
+import '../../features/pricebook/pricebook_screen.dart';
 
 final GlobalKey<NavigatorState> _rootNavigatorKey = GlobalKey<NavigatorState>();
 
@@ -352,6 +353,10 @@ final List<RouteBase> _staffRoutes = [
   GoRoute(
     path: '/company-settings',
     builder: (context, state) => const CompanySettingsScreen(),
+  ),
+  GoRoute(
+    path: '/pricebook',
+    builder: (context, state) => const PricebookScreen(),
   ),
   GoRoute(
     path: '/accounting',

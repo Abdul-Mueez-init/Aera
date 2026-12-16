@@ -130,6 +130,15 @@ class MoreScreen extends ConsumerWidget {
             subtitle: 'Issue invoices and record payments',
             route: '/invoices',
           ),
+          // Technicians never see pricing.
+          if (role == 'OWNER' || role == 'DISPATCHER')
+            _navItem(
+              context,
+              icon: Icons.sell_outlined,
+              title: 'Pricebook',
+              subtitle: 'Your services and prices',
+              route: '/pricebook',
+            ),
           const SizedBox(height: 14),
 
           // Section 2: AI
