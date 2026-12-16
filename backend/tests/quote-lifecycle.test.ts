@@ -1,5 +1,5 @@
 import request from "supertest";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app.js";
 import { prisma } from "../src/db/prisma.js";
 import { sweepExpiredQuotes } from "../src/modules/quotes/quote.service.js";
@@ -168,14 +168,25 @@ function isoWithOffset(instant: Date, offsetMinutes: number): string {
   return `${shifted.toISOString().slice(0, -1)}${sign}${hh}:${mm}`;
 }
 
-async function waitUntil(instant: Date, graceMs: number) {
-  const waitMs = instant.getTime() - Date.now() + graceMs;
-  if (waitMs > 0) {
-    await new Promise((resolve) => setTimeout(resolve, waitMs));
-  }
+// The expiry instant used by the boundary tests. Quotes are created and
+// sent on the real clock, so setup must finish within this window; it is
+// longer than those tests' timeout and shorter than the access token TTL.
+const EXPIRY_AHEAD_MS = 5 * 60_000;
+const BOUNDARY_TEST_TIMEOUT_MS = 120_000;
+
+// Stops `Date` at the given epoch time so a respond is evaluated at exactly
+// that instant, however long the request takes. Only `Date` is faked: faking
+// timers as well makes the HTTP requests hang.
+function freezeClockAt(epochMs: number) {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(epochMs);
 }
 
 describe("Phase C1 — Quote Expiry Enforcement (Portal and Lifecycle)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it("rejects an expired quote on every surface and does not leak internal quote data", async () => {
     const owner = await registerOwner("expiry-read");
     const auth = { Authorization: `Bearer ${owner.accessToken}` };
@@ -347,120 +358,126 @@ describe("Phase C1 — Quote Expiry Enforcement (Portal and Lifecycle)", () => {
     expect(dbQuote.approvedAt).not.toBeNull();
   });
 
-  it("enforces exact expiry boundary precision", async () => {
-    // The boundary comparison in the shared approval domain logic is
-    // expiresAt <= now: strictly before the expiry instant a respond
-    // still succeeds; once the instant has passed, the same respond is
-    // rejected with 410 QUOTE_EXPIRED. Exercised through the staff
-    // respond command (the portal surface pins the same rejection in
-    // the expired-respond test above).
-    //
-    // This intentionally uses a short real-time window instead of a
-    // faked clock: HTTP requests that run the expired-respond path
-    // deadlock under vi.useFakeTimers in this environment (verified by
-    // bisection — the service call alone completes under fake time,
-    // the HTTP request never returns), so the boundary is crossed by
-    // waiting ~3s of real time.
-    const owner = await registerOwner("boundary-test");
-    const auth = { Authorization: `Bearer ${owner.accessToken}` };
-    const { customerId, serviceAddressId } =
-      await createCustomerWithAddress(auth);
-    const jobId = await createJob(auth, customerId, serviceAddressId);
+  it(
+    "enforces exact expiry boundary precision",
+    async () => {
+      // The comparison in the shared approval domain logic is
+      // expiresAt <= now: 1ms before the expiry instant a respond still
+      // succeeds; at the instant and after it, the respond is rejected with
+      // 410 QUOTE_EXPIRED. Exercised through the staff respond command (the
+      // portal surface pins the same rejection in the expired-respond test
+      // above).
+      const owner = await registerOwner("boundary-test");
+      const auth = { Authorization: `Bearer ${owner.accessToken}` };
+      const { customerId, serviceAddressId } =
+        await createCustomerWithAddress(auth);
+      const jobId = await createJob(auth, customerId, serviceAddressId);
 
-    const boundary = new Date(Date.now() + 3000);
-    const beforeQuote = await createQuote(auth, customerId, {
-      jobId,
-      expiresAt: boundary,
-    });
-    await sendQuote(auth, beforeQuote.id);
-    const afterQuote = await createQuote(auth, customerId, {
-      jobId,
-      expiresAt: boundary,
-    });
-    await sendQuote(auth, afterQuote.id);
+      const boundary = new Date(Date.now() + EXPIRY_AHEAD_MS);
+      const createSentQuote = async () => {
+        const quote = await createQuote(auth, customerId, {
+          jobId,
+          expiresAt: boundary,
+        });
+        await sendQuote(auth, quote.id);
+        return quote;
+      };
+      const beforeQuote = await createSentQuote();
+      const atQuote = await createSentQuote();
+      const afterQuote = await createSentQuote();
 
-    // BEFORE the boundary instant: MUST succeed
-    const beforeRes = await staffRespond(auth, beforeQuote.id, "APPROVED");
-    expect(beforeRes.status).toBe(200);
-    expect(beforeRes.body.data.status).toBe("APPROVED");
+      // BEFORE the boundary instant: MUST succeed
+      freezeClockAt(boundary.getTime() - 1);
+      const beforeRes = await staffRespond(auth, beforeQuote.id, "APPROVED");
+      expect(beforeRes.status).toBe(200);
+      expect(beforeRes.body.data.status).toBe("APPROVED");
 
-    // Cross the boundary instant
-    await waitUntil(boundary, 300);
+      // AT and AFTER the boundary instant (expiresAt <= now): MUST be expired
+      for (const [quote, respondAt] of [
+        [atQuote, boundary.getTime()],
+        [afterQuote, boundary.getTime() + 1],
+      ] as const) {
+        freezeClockAt(respondAt);
+        const res = await staffRespond(auth, quote.id, "APPROVED");
+        expect(res.status).toBe(410);
+        expect(res.body.error.code).toBe("QUOTE_EXPIRED");
 
-    // AT/AFTER the boundary instant (expiresAt <= now): MUST be expired
-    const afterRes = await staffRespond(auth, afterQuote.id, "APPROVED");
-    expect(afterRes.status).toBe(410);
-    expect(afterRes.body.error.code).toBe("QUOTE_EXPIRED");
+        // The rejection lazily transitions the quote to EXPIRED and records
+        // no approval event
+        const dbQuote = await prisma.quote.findUniqueOrThrow({
+          where: { id: quote.id },
+        });
+        expect(dbQuote.status).toBe("EXPIRED");
+        const events = await prisma.quoteApprovalEvent.count({
+          where: { quoteId: quote.id },
+        });
+        expect(events).toBe(0);
+      }
+    },
+    BOUNDARY_TEST_TIMEOUT_MS,
+  );
 
-    // The rejection lazily transitions the quote to EXPIRED and records
-    // no approval event
-    const dbQuote = await prisma.quote.findUniqueOrThrow({
-      where: { id: afterQuote.id },
-    });
-    expect(dbQuote.status).toBe("EXPIRED");
-    const events = await prisma.quoteApprovalEvent.count({
-      where: { quoteId: afterQuote.id },
-    });
-    expect(events).toBe(0);
-  }, 30000);
+  it(
+    "evaluates expiry uniformly across timezones with UTC offsets",
+    async () => {
+      // The same instant written in two offset notations must be treated
+      // identically: both quotes are acceptable before the instant and
+      // expired from it on. Each quote is responded to exactly once, so a
+      // pair of quotes per notation covers the before/after checkpoints.
+      const owner = await registerOwner("timezone-test");
+      const auth = { Authorization: `Bearer ${owner.accessToken}` };
+      const { customerId, serviceAddressId } =
+        await createCustomerWithAddress(auth);
+      const jobId = await createJob(auth, customerId, serviceAddressId);
 
-  it("evaluates expiry uniformly across timezones with UTC offsets", async () => {
-    // The same instant written in two offset notations must be treated
-    // identically: both quotes are acceptable before the instant and
-    // expired after it. Each quote is responded to exactly once, so a
-    // pair of quotes per notation covers the before/after checkpoints.
-    // Real-time window for the same reason as the boundary test above.
-    const owner = await registerOwner("timezone-test");
-    const auth = { Authorization: `Bearer ${owner.accessToken}` };
-    const { customerId, serviceAddressId } =
-      await createCustomerWithAddress(auth);
-    const jobId = await createJob(auth, customerId, serviceAddressId);
+      const instant = new Date(Date.now() + EXPIRY_AHEAD_MS);
+      // The instant written at +05:00 and at -04:00
+      const isoPlusFive = isoWithOffset(instant, 5 * 60);
+      const isoMinusFour = isoWithOffset(instant, -4 * 60);
+      expect(new Date(isoPlusFive).getTime()).toBe(instant.getTime());
+      expect(new Date(isoMinusFour).getTime()).toBe(instant.getTime());
 
-    const instant = new Date(Date.now() + 3000);
-    // The instant written at +05:00 and at -04:00
-    const isoPlusFive = isoWithOffset(instant, 5 * 60);
-    const isoMinusFour = isoWithOffset(instant, -4 * 60);
-    expect(new Date(isoPlusFive).getTime()).toBe(instant.getTime());
-    expect(new Date(isoMinusFour).getTime()).toBe(instant.getTime());
+      const quoteA = await createQuote(auth, customerId, {
+        jobId,
+        expiresAt: isoPlusFive,
+      });
+      await sendQuote(auth, quoteA.id);
+      const quoteC = await createQuote(auth, customerId, {
+        jobId,
+        expiresAt: isoPlusFive,
+      });
+      await sendQuote(auth, quoteC.id);
 
-    const quoteA = await createQuote(auth, customerId, {
-      jobId,
-      expiresAt: isoPlusFive,
-    });
-    await sendQuote(auth, quoteA.id);
-    const quoteC = await createQuote(auth, customerId, {
-      jobId,
-      expiresAt: isoPlusFive,
-    });
-    await sendQuote(auth, quoteC.id);
+      const quoteB = await createQuote(auth, customerId, {
+        jobId,
+        expiresAt: isoMinusFour,
+      });
+      await sendQuote(auth, quoteB.id);
+      const quoteD = await createQuote(auth, customerId, {
+        jobId,
+        expiresAt: isoMinusFour,
+      });
+      await sendQuote(auth, quoteD.id);
 
-    const quoteB = await createQuote(auth, customerId, {
-      jobId,
-      expiresAt: isoMinusFour,
-    });
-    await sendQuote(auth, quoteB.id);
-    const quoteD = await createQuote(auth, customerId, {
-      jobId,
-      expiresAt: isoMinusFour,
-    });
-    await sendQuote(auth, quoteD.id);
+      // 1ms before the instant -> both notations still active
+      freezeClockAt(instant.getTime() - 1);
+      const aBefore = await staffRespond(auth, quoteA.id, "APPROVED");
+      const bBefore = await staffRespond(auth, quoteB.id, "APPROVED");
+      expect(aBefore.status).toBe(200);
+      expect(bBefore.status).toBe(200);
 
-    // Before the instant -> both notations still active
-    const aBefore = await staffRespond(auth, quoteA.id, "APPROVED");
-    const bBefore = await staffRespond(auth, quoteB.id, "APPROVED");
-    expect(aBefore.status).toBe(200);
-    expect(bBefore.status).toBe(200);
-
-    // After the instant -> both expired regardless of the offset
-    // notation the expiry was written in
-    await waitUntil(instant, 300);
-    const cAfter = await staffRespond(auth, quoteC.id, "APPROVED");
-    const dAfter = await staffRespond(auth, quoteD.id, "APPROVED");
-    expect(cAfter.status).toBe(410);
-    expect(dAfter.status).toBe(410);
-    expect(cAfter.body.error.code).toBe("QUOTE_EXPIRED");
-    expect(dAfter.body.error.code).toBe("QUOTE_EXPIRED");
-  }, 30000);
+      // At the instant -> both expired regardless of the offset notation
+      // the expiry was written in
+      freezeClockAt(instant.getTime());
+      const cAfter = await staffRespond(auth, quoteC.id, "APPROVED");
+      const dAfter = await staffRespond(auth, quoteD.id, "APPROVED");
+      expect(cAfter.status).toBe(410);
+      expect(dAfter.status).toBe(410);
+      expect(cAfter.body.error.code).toBe("QUOTE_EXPIRED");
+      expect(dAfter.body.error.code).toBe("QUOTE_EXPIRED");
+    },
+    BOUNDARY_TEST_TIMEOUT_MS,
+  );
 
   it("rejects sending a quote whose expiration date is already in the past", async () => {
     const owner = await registerOwner("send-past-expiry");

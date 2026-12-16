@@ -358,12 +358,10 @@ describe("POST /api/v1/companies/current/onboarding/complete", () => {
     expect(res.body.error.code).toBe("ONBOARDING_ALREADY_COMPLETED");
   });
 
-  it("handles concurrent double-submit (commits once)", async () => {
-    const owner = await registerOwner("concurrent");
-
-    const payload = {
+  function completionPayload(businessName: string) {
+    return {
       business: {
-        name: "Test Co",
+        name: businessName,
         phone: "+1234567890",
         defaultCurrency: "USD",
       },
@@ -385,42 +383,85 @@ describe("POST /api/v1/companies/current/onboarding/complete", () => {
         ],
       },
     };
+  }
 
-    // Send two requests concurrently
-    const [res1, res2] = await Promise.all([
-      request(app)
-        .post("/api/v1/companies/current/onboarding/complete")
-        .set("Authorization", `Bearer ${owner.accessToken}`)
-        .send(payload),
-      request(app)
-        .post("/api/v1/companies/current/onboarding/complete")
-        .set("Authorization", `Bearer ${owner.accessToken}`)
-        .send(payload),
-    ]);
+  function completeOnboarding(accessToken: string, businessName: string) {
+    return request(app)
+      .post("/api/v1/companies/current/onboarding/complete")
+      .set("Authorization", `Bearer ${accessToken}`)
+      .send(completionPayload(businessName));
+  }
 
-    // With early check: both might fail with 409, or one succeeds (201) and one fails (409)
-    // Transaction guard ensures at most one success
-    const successCount = [res1.status, res2.status].filter(
-      (s) => s === 201,
-    ).length;
-    const conflictCount = [res1.status, res2.status].filter(
-      (s) => s === 409,
-    ).length;
+  // Geocoding runs after the route's early completion check, so holding two
+  // requests there guarantees both passed it and race in the transaction.
+  function holdBothRequestsPastEarlyCheck() {
+    let arrived = 0;
+    let release!: () => void;
+    const bothArrived = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    mockReverseGeocode.mockReset();
+    mockReverseGeocode.mockImplementation(async () => {
+      arrived += 1;
+      if (arrived === 2) release();
+      await bothArrived;
+      return "123 Test St";
+    });
+  }
 
-    expect(successCount).toBeLessThanOrEqual(1);
-    expect(conflictCount).toBeGreaterThanOrEqual(1);
-    expect(successCount + conflictCount).toBe(2);
+  it("lets exactly one of two concurrent submits win", async () => {
+    const rounds = 10;
+    try {
+      for (let round = 0; round < rounds; round += 1) {
+        const owner = await registerOwner(`concurrent-${round}`);
+        const companyId = owner.company.id;
+        holdBothRequestsPastEarlyCheck();
 
-    // Verify at most one completion was recorded
-    const company = await prisma.company.findUnique({
+        const responses = await Promise.all([
+          completeOnboarding(owner.accessToken, "Tab A"),
+          completeOnboarding(owner.accessToken, "Tab B"),
+        ]);
+
+        expect(responses.map((res) => res.status).sort()).toEqual([201, 409]);
+        const winner = responses.find((res) => res.status === 201)!;
+        const loser = responses.find((res) => res.status === 409)!;
+        expect(loser.body.error.code).toBe("ONBOARDING_ALREADY_COMPLETED");
+
+        // Only the winner's writes exist, and the pricebook was seeded once.
+        const company = await prisma.company.findUniqueOrThrow({
+          where: { id: companyId },
+        });
+        expect(company.name).toBe(winner.body.data.name);
+        expect(company.onboardingCompletedAt).not.toBeNull();
+        expect(company.pricebookSeededAt).not.toBeNull();
+        expect(
+          await prisma.companyServiceZone.count({ where: { companyId } }),
+        ).toBe(1);
+        expect(
+          await prisma.companyService.count({ where: { companyId } }),
+        ).toBe(1);
+        expect(await prisma.pricebookItem.count({ where: { companyId } })).toBe(
+          15,
+        );
+      }
+    } finally {
+      mockReverseGeocode.mockReset();
+    }
+  }, 300_000);
+
+  it("rejects a second sequential submit with 409 and keeps the first", async () => {
+    const owner = await registerOwner("sequential-resubmit");
+
+    const first = await completeOnboarding(owner.accessToken, "First Submit");
+    expect(first.status).toBe(201);
+    const second = await completeOnboarding(owner.accessToken, "Second Submit");
+    expect(second.status).toBe(409);
+    expect(second.body.error.code).toBe("ONBOARDING_ALREADY_COMPLETED");
+
+    const company = await prisma.company.findUniqueOrThrow({
       where: { id: owner.company.id },
     });
-    if (successCount === 1) {
-      expect(company?.onboardingCompletedAt).not.toBeNull();
-    } else {
-      // Both hit early check, neither completed
-      expect(company?.onboardingCompletedAt).toBeNull();
-    }
+    expect(company.name).toBe("First Submit");
   });
 
   it("rejects logo objectKey from another company", async () => {

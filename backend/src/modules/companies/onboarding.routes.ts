@@ -136,6 +136,14 @@ function failValidation(error: z.ZodError): never {
   );
 }
 
+function alreadyCompleted(): AppError {
+  return new AppError(
+    "ONBOARDING_ALREADY_COMPLETED",
+    "Onboarding has already been completed for this company",
+    409,
+  );
+}
+
 function companyIdFromRequest(request: Express.Request): string {
   return (request as Express.Request & { auth?: { companyId: string } }).auth!
     .companyId;
@@ -258,18 +266,13 @@ router.post("/complete", async (request, response) => {
   if (!parsed.success) failValidation(parsed.error);
   const companyId = companyIdFromRequest(request);
 
-  // Check if already completed
+  // Cheap early exit that skips the geocoding calls. It cannot stop a
+  // double-submit; the claim inside the transaction below does that.
   const existing = await prisma.company.findUnique({
     where: { id: companyId },
     select: { onboardingCompletedAt: true },
   });
-  if (existing?.onboardingCompletedAt) {
-    throw new AppError(
-      "ONBOARDING_ALREADY_COMPLETED",
-      "Onboarding has already been completed for this company",
-      409,
-    );
-  }
+  if (existing?.onboardingCompletedAt) throw alreadyCompleted();
 
   const { business, area, services, logoObjectKey, logoMimeType } = parsed.data;
 
@@ -424,22 +427,11 @@ router.post("/complete", async (request, response) => {
 
   // Atomic transaction
   const updated = await prisma.$transaction(async (tx) => {
-    // Double-check not completed inside transaction
-    const current = await tx.company.findUnique({
-      where: { id: companyId },
-      select: { onboardingCompletedAt: true },
-    });
-    if (current?.onboardingCompletedAt) {
-      throw new AppError(
-        "ONBOARDING_ALREADY_COMPLETED",
-        "Onboarding has already been completed for this company",
-        409,
-      );
-    }
-
-    // Update company
-    await tx.company.update({
-      where: { id: companyId },
+    // Claim onboarding and write the company in one conditional update.
+    // Must stay the first write: it locks the company row, so a concurrent
+    // submit waits here, then matches no row once this transaction commits.
+    const claimed = await tx.company.updateMany({
+      where: { id: companyId, onboardingCompletedAt: null },
       data: {
         name: business.name,
         phone: business.phone,
@@ -453,6 +445,7 @@ router.post("/complete", async (request, response) => {
         onboardingCompletedAt: new Date(),
       },
     });
+    if (claimed.count !== 1) throw alreadyCompleted();
 
     // Replace zones
     await tx.companyServiceZone.deleteMany({ where: { companyId } });

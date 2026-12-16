@@ -187,8 +187,7 @@ describe("pricebook starter seed", () => {
     expect(await countRows(owner.companyId)).toBe(STARTER_COUNT);
   });
 
-  // Onboarding can currently succeed twice when double-submitted; the
-  // pricebook must not be seeded twice when it does.
+  // The loser of a double-submit gets 409; the seed must still run once.
   it("seeds once when onboarding is double-submitted", async () => {
     const owner = await registerOwner("pb-double-submit");
     await Promise.all([
