@@ -15,7 +15,7 @@ import 'outbox/job_outbox.dart';
 import 'outbox/technician_writes.dart';
 import 'providers/technician_provider.dart';
 import 'providers/technician_read_providers.dart';
-import 'widgets/pending_updates_banner.dart' show StaleDataBanner;
+import 'widgets/pending_updates_banner.dart';
 
 class CompleteJobScreen extends ConsumerStatefulWidget {
   const CompleteJobScreen({super.key, required this.jobId});
@@ -130,6 +130,7 @@ class _CompleteJobScreenState extends ConsumerState<CompleteJobScreen> {
             children: [
               // Task 1.13c-2b: says when the job is a saved copy.
               StaleDataBanner(reads: [jobRead.valueOrNull]),
+              PendingUpdatesBanner(jobId: widget.jobId),
               AeraCard(
                 padding: const EdgeInsets.all(16),
                 child: Column(
@@ -232,6 +233,7 @@ class _CompleteJobScreenState extends ConsumerState<CompleteJobScreen> {
               const SizedBox(height: 20),
               AeraButton(
                 text: 'Mark Job Complete',
+                height: 56,
                 icon: const Icon(
                   Icons.check_circle,
                   size: 18,

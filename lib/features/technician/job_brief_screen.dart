@@ -14,9 +14,11 @@ import '../equipment/providers/equipment_provider.dart';
 import '../equipment/widgets/job_equipment_section.dart';
 import '../jobs/providers/jobs_provider.dart';
 import 'outbox/job_outbox.dart';
+import 'outbox/job_outbox_provider.dart';
 import 'outbox/technician_writes.dart';
 import 'providers/technician_provider.dart';
 import 'providers/technician_read_providers.dart';
+import 'technician_job_display.dart';
 import 'widgets/pending_updates_banner.dart';
 
 class JobBriefScreen extends ConsumerStatefulWidget {
@@ -113,6 +115,7 @@ class _JobBriefScreenState extends ConsumerState<JobBriefScreen> {
   Widget build(BuildContext context) {
     final jobRead = ref.watch(technicianJobProvider(widget.jobId));
     final jobAsync = jobRead.whenData((read) => read.value);
+    final queue = ref.watch(jobOutboxProvider);
 
     return Scaffold(
       backgroundColor: AeraColors.canvas,
@@ -153,8 +156,10 @@ class _JobBriefScreenState extends ConsumerState<JobBriefScreen> {
                           style: AeraTypography.h3.copyWith(fontSize: 16),
                         ),
                         AeraStatusChip(
-                          label: job.status.replaceAll('_', ' '),
-                          type: _jobStatusType(job.status),
+                          label: jobStatusLabel(
+                            technicianJobStatus(job, queue),
+                          ),
+                          type: _jobStatusType(technicianJobStatus(job, queue)),
                           showDot: true,
                         ),
                       ],
@@ -467,7 +472,7 @@ class _JobBriefScreenState extends ConsumerState<JobBriefScreen> {
                     ),
                     const SizedBox(width: 12),
                     Text(
-                      'Priority: ${job.priority}',
+                      'Priority: ${plainLabel(job.priority)}',
                       style: AeraTypography.bodyMedium.copyWith(
                         fontWeight: FontWeight.w600,
                         color: _priorityColor(job.priority),
@@ -478,18 +483,7 @@ class _JobBriefScreenState extends ConsumerState<JobBriefScreen> {
               ),
               const SizedBox(height: 24),
 
-              // Start job action
-              AeraButton(
-                text: 'Start Job — En Route',
-                icon: const Icon(
-                  Icons.directions_car,
-                  size: 18,
-                  color: Colors.white,
-                ),
-                isLoading: _busy,
-                onPressed: _busy ? null : _startJob,
-              ),
-              const SizedBox(height: 10),
+              ..._primaryAction(technicianJobStatus(job, queue)),
               AeraButton(
                 text: 'View Full Job Details',
                 variant: AeraButtonVariant.outline,
@@ -501,6 +495,37 @@ class _JobBriefScreenState extends ConsumerState<JobBriefScreen> {
         ),
       ),
     );
+  }
+
+  /// The one next step for a job in [status]. Only a SCHEDULED job can be set
+  /// en route; a job already under way goes back to the screen it was on.
+  List<Widget> _primaryAction(String status) {
+    final (String, IconData, VoidCallback)? action = switch (status) {
+      'SCHEDULED' => ('Start Job — En Route', Icons.directions_car, _startJob),
+      'EN_ROUTE' => (
+        'Continue — En Route',
+        Icons.navigation,
+        () => context.push('/technician/jobs/${widget.jobId}/en-route'),
+      ),
+      'IN_PROGRESS' || 'WAITING_PARTS' => (
+        'Continue Work',
+        Icons.engineering,
+        () => context.push('/technician/jobs/${widget.jobId}/work'),
+      ),
+      _ => null,
+    };
+    if (action == null) return const [];
+    final (text, icon, onPressed) = action;
+    return [
+      AeraButton(
+        text: text,
+        height: 56,
+        icon: Icon(icon, size: 18, color: Colors.white),
+        isLoading: _busy,
+        onPressed: _busy ? null : onPressed,
+      ),
+      const SizedBox(height: 10),
+    ];
   }
 
   AeraStatusType _jobStatusType(String status) {

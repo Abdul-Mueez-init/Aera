@@ -389,6 +389,8 @@ void main() {
 
   group('job brief: EN_ROUTE', () {
     Future<void> pumpBrief(WidgetTester tester, _Env env) async {
+      // Only a scheduled job offers "Start Job — En Route".
+      env.repo.job['status'] = 'SCHEDULED';
       await _tallScreen(tester);
       final router = GoRouter(
         initialLocation: '/brief',

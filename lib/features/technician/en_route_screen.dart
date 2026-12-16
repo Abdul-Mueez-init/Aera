@@ -16,6 +16,7 @@ import '../jobs/providers/jobs_provider.dart';
 import 'data/location_tracker.dart';
 import 'providers/technician_provider.dart';
 import 'providers/technician_read_providers.dart';
+import 'technician_job_display.dart';
 import 'widgets/handshake_code_sheet.dart';
 import 'widgets/pending_updates_banner.dart';
 
@@ -272,7 +273,7 @@ class _EnRouteScreenState extends ConsumerState<EnRouteScreen> {
                                 style: AeraTypography.h3.copyWith(fontSize: 16),
                               ),
                               AeraStatusChip(
-                                label: job.status.replaceAll('_', ' '),
+                                label: jobStatusLabel(job.status),
                                 type: AeraStatusType.inProgress,
                                 showDot: true,
                               ),
@@ -349,7 +350,7 @@ class _EnRouteScreenState extends ConsumerState<EnRouteScreen> {
                           ),
                           const SizedBox(width: 12),
                           Text(
-                            job.priority,
+                            plainLabel(job.priority),
                             style: AeraTypography.bodyMedium.copyWith(
                               fontWeight: FontWeight.w600,
                               color: _priorityColor(job.priority),
@@ -452,6 +453,7 @@ class _EnRouteScreenState extends ConsumerState<EnRouteScreen> {
                 ),
                 child: AeraButton(
                   text: 'Arrived — Start Work',
+                  height: 56,
                   icon: const Icon(
                     Icons.check_circle,
                     size: 18,

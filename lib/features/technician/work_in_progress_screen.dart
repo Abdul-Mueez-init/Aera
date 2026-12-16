@@ -17,9 +17,11 @@ import '../equipment/widgets/job_equipment_section.dart';
 import '../jobs/data/jobs_repository.dart';
 import '../jobs/providers/jobs_provider.dart';
 import 'outbox/job_outbox.dart';
+import 'outbox/job_outbox_provider.dart';
 import 'outbox/technician_writes.dart';
 import 'providers/technician_provider.dart';
 import 'providers/technician_read_providers.dart';
+import 'technician_job_display.dart';
 import 'widgets/pending_updates_banner.dart';
 
 class WorkInProgressScreen extends ConsumerStatefulWidget {
@@ -198,7 +200,7 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
         quantity <= 0 ||
         unitPrice == null ||
         unitPrice < 0) {
-      _showError(Exception('Enter a valid part name, quantity, and price'));
+      _showMessage('Enter a valid part name, quantity, and price');
       return;
     }
 
@@ -401,7 +403,7 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
         price == null ||
         price < 0) {
       if (result == true) {
-        _showError(Exception('Enter a reason, description, and price'));
+        _showMessage('Enter a reason, description, and price');
       }
       return;
     }
@@ -448,6 +450,7 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
   Widget build(BuildContext context) {
     final jobRead = ref.watch(technicianJobProvider(widget.jobId));
     final jobAsync = jobRead.whenData((read) => read.value);
+    final queue = ref.watch(jobOutboxProvider);
 
     return Scaffold(
       backgroundColor: AeraColors.canvas,
@@ -494,8 +497,11 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
                           style: AeraTypography.h3.copyWith(fontSize: 16),
                         ),
                         AeraStatusChip(
-                          label: job.status.replaceAll('_', ' '),
-                          type: job.status == 'WAITING_PARTS'
+                          label: jobStatusLabel(
+                            technicianJobStatus(job, queue),
+                          ),
+                          type:
+                              technicianJobStatus(job, queue) == 'WAITING_PARTS'
                               ? AeraStatusType.warning
                               : AeraStatusType.inProgress,
                           showDot: true,
@@ -521,7 +527,7 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
 
               // Status controls — same commands job_detail_screen.dart uses,
               // framed for the technician's step-by-step field workflow.
-              if (job.status == 'IN_PROGRESS')
+              if (technicianJobStatus(job, queue) == 'IN_PROGRESS')
                 AeraButton(
                   text: 'Pause — Waiting on Parts',
                   variant: AeraButtonVariant.secondary,
@@ -533,9 +539,10 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
                   isLoading: _busy,
                   onPressed: _busy ? null : () => _transition('WAITING_PARTS'),
                 )
-              else if (job.status == 'WAITING_PARTS')
+              else if (technicianJobStatus(job, queue) == 'WAITING_PARTS')
                 AeraButton(
                   text: 'Resume Work',
+                  height: 56,
                   icon: const Icon(
                     Icons.play_arrow,
                     size: 18,
@@ -648,6 +655,26 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
                       orElse: () => const SizedBox.shrink(),
                     ),
 
+              // Above the history cards, so finishing never means scrolling
+              // past everything already logged.
+              if (const {
+                'IN_PROGRESS',
+                'WAITING_PARTS',
+              }.contains(technicianJobStatus(job, queue))) ...[
+                const SizedBox(height: 14),
+                AeraButton(
+                  text: 'Complete Job',
+                  height: 56,
+                  icon: const Icon(
+                    Icons.check_circle,
+                    size: 18,
+                    color: Colors.white,
+                  ),
+                  onPressed: () =>
+                      context.push('/technician/jobs/${widget.jobId}/complete'),
+                ),
+              ],
+
               const SizedBox(height: 20),
 
               // Task 1.3 — equipment at this address, with photo-first "Add unit".
@@ -687,7 +714,7 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
-                                      '${photo.kind} · ${photo.caption ?? 'No caption'}',
+                                      '${plainLabel(photo.kind)} · ${photo.caption ?? 'No caption'}',
                                       style: AeraTypography.bodySm.copyWith(
                                         fontSize: 12,
                                       ),
@@ -727,26 +754,12 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
                       Text('No parts logged yet', style: AeraTypography.bodySm)
                     else
                       ...job.parts.map(
+                        // No price: technicians never see pricing.
                         (part) => Padding(
                           padding: const EdgeInsets.only(bottom: 6),
-                          child: Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  '${part.name} × ${part.quantity.toStringAsFixed(part.quantity == part.quantity.roundToDouble() ? 0 : 2)}',
-                                  style: AeraTypography.bodySm.copyWith(
-                                    fontSize: 12,
-                                  ),
-                                ),
-                              ),
-                              Text(
-                                '${part.currency} ${(part.totalMinor / 100).toStringAsFixed(2)}',
-                                style: AeraTypography.label.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                            ],
+                          child: Text(
+                            '${part.name} × ${part.quantity.toStringAsFixed(part.quantity == part.quantity.roundToDouble() ? 0 : 2)}',
+                            style: AeraTypography.bodySm.copyWith(fontSize: 12),
                           ),
                         ),
                       ),
@@ -889,7 +902,7 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
                                       children: [
                                         Expanded(
                                           child: Text(
-                                            '${cr.reason} — ${cr.currency} ${(cr.estimatedPriceMinor / 100).toStringAsFixed(2)}',
+                                            cr.reason,
                                             style: AeraTypography.bodySm
                                                 .copyWith(
                                                   fontSize: 12,
@@ -941,19 +954,6 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
                       ),
                     ),
                   ),
-              const SizedBox(height: 24),
-
-              if (job.status == 'IN_PROGRESS' || job.status == 'WAITING_PARTS')
-                AeraButton(
-                  text: 'Complete Job',
-                  icon: const Icon(
-                    Icons.check_circle,
-                    size: 18,
-                    color: Colors.white,
-                  ),
-                  onPressed: () =>
-                      context.push('/technician/jobs/${widget.jobId}/complete'),
-                ),
               const SizedBox(height: 24),
             ],
           ),
