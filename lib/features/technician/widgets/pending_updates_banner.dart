@@ -11,22 +11,28 @@ import '../outbox/outbox_item.dart';
 import '../outbox/outbox_photos.dart';
 import '../outbox/technician_writes.dart';
 
-/// Task 1.13b2 — what is still waiting on the phone for ONE job, shown at the
-/// top of the technician work screen. Draws nothing when nothing is waiting.
+/// Task 1.13b2 — what is still waiting on the phone, for one job (the job's
+/// own screens) or for every job ([PendingUpdatesBanner.allJobs], technician
+/// home). Draws nothing when nothing is waiting.
 ///
 /// Waiting items get a count. Items that will never be sent (the server
 /// turned them down, or they are too old) say so in plain words and offer
 /// Discard — the only way a failed item leaves the queue.
 class PendingUpdatesBanner extends ConsumerWidget {
-  const PendingUpdatesBanner({super.key, required this.jobId});
+  const PendingUpdatesBanner({super.key, required String this.jobId});
 
-  final String jobId;
+  const PendingUpdatesBanner.allJobs({super.key}) : jobId = null;
+
+  /// The job to report on, or null for every job in the queue.
+  final String? jobId;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final queue = ref.watch(jobOutboxProvider);
-    final pendingCount = queue.pendingForJob(jobId).length;
-    final failed = queue.failedForJob(jobId);
+    final id = jobId;
+    final pending = id == null ? queue.pending : queue.pendingForJob(id);
+    final pendingCount = pending.length;
+    final failed = id == null ? queue.failed : queue.failedForJob(id);
     if (pendingCount == 0 && failed.isEmpty) return const SizedBox.shrink();
 
     final boxes = <Widget>[];

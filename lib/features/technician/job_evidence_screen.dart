@@ -19,7 +19,7 @@ import 'outbox/outbox_photos.dart';
 import 'outbox/technician_writes.dart';
 import 'providers/technician_provider.dart';
 import 'providers/technician_read_providers.dart';
-import 'widgets/pending_updates_banner.dart' show StaleDataBanner;
+import 'widgets/pending_updates_banner.dart';
 
 enum _EvidenceKind { before, after, other }
 
@@ -181,6 +181,7 @@ class _JobEvidenceScreenState extends ConsumerState<JobEvidenceScreen> {
                 ref.watch(technicianJobProvider(widget.jobId)).valueOrNull,
               ],
             ),
+            PendingUpdatesBanner(jobId: widget.jobId),
             AeraCard(
               padding: const EdgeInsets.all(16),
               child: Column(
@@ -296,6 +297,7 @@ class _JobEvidenceScreenState extends ConsumerState<JobEvidenceScreen> {
             const SizedBox(height: 20),
             AeraButton(
               text: _uploading ? 'Uploading…' : 'Upload Photo',
+              height: 56,
               isLoading: _uploading,
               onPressed: (_pickedBytes == null || _uploading) ? null : _upload,
             ),
@@ -329,7 +331,9 @@ class _KindChip extends StatelessWidget {
       onTap: onTap,
       borderRadius: AeraRadii.borderFull,
       child: Container(
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        alignment: Alignment.center,
         decoration: BoxDecoration(
           color: isSelected ? AeraColors.accent : AeraColors.surface,
           borderRadius: AeraRadii.borderFull,

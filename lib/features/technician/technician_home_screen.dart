@@ -9,8 +9,10 @@ import '../../core/widgets/aera_app_bar.dart';
 import '../../core/widgets/aera_card.dart';
 import '../../core/widgets/aera_status_chip.dart';
 import '../jobs/data/jobs_repository.dart';
+import 'outbox/job_outbox_provider.dart';
 import 'providers/technician_provider.dart';
-import 'widgets/pending_updates_banner.dart' show StaleDataBanner;
+import 'technician_job_display.dart';
+import 'widgets/pending_updates_banner.dart';
 
 AeraStatusType _jobStatusType(String status) {
   switch (status) {
@@ -38,6 +40,7 @@ class TechnicianHomeScreen extends ConsumerWidget {
     final date = ref.watch(selectedTechDateProvider);
     final todayRead = ref.watch(technicianTodayProvider);
     final jobsAsync = todayRead.whenData((read) => read.value);
+    final queue = ref.watch(jobOutboxProvider);
     final isToday = _isSameDay(date, DateTime.now());
 
     return Scaffold(
@@ -104,6 +107,18 @@ class TechnicianHomeScreen extends ConsumerWidget {
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
                 child: StaleDataBanner(reads: [todayRead.valueOrNull]),
               ),
+            // Every job's queue, not only the listed ones, and outside the
+            // list so it still shows when the list cannot load. Height is
+            // capped because each failed update adds a row.
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * 0.3,
+              ),
+              child: const SingleChildScrollView(
+                padding: EdgeInsets.symmetric(horizontal: 16),
+                child: PendingUpdatesBanner.allJobs(),
+              ),
+            ),
             Expanded(
               child: jobsAsync.when(
                 loading: () => const Center(child: CircularProgressIndicator()),
@@ -157,7 +172,10 @@ class TechnicianHomeScreen extends ConsumerWidget {
                       itemCount: jobs.length,
                       itemBuilder: (context, index) => Padding(
                         padding: const EdgeInsets.only(bottom: 12),
-                        child: _TechJobCard(job: jobs[index]),
+                        child: _TechJobCard(
+                          job: jobs[index],
+                          status: technicianJobStatus(jobs[index], queue),
+                        ),
                       ),
                     ),
                   );
@@ -175,9 +193,10 @@ class TechnicianHomeScreen extends ConsumerWidget {
 }
 
 class _TechJobCard extends StatelessWidget {
-  const _TechJobCard({required this.job});
+  const _TechJobCard({required this.job, required this.status});
 
   final Job job;
+  final String status;
 
   @override
   Widget build(BuildContext context) {
@@ -211,8 +230,8 @@ class _TechJobCard extends StatelessWidget {
                 ],
               ),
               AeraStatusChip(
-                label: job.status.replaceAll('_', ' '),
-                type: _jobStatusType(job.status),
+                label: jobStatusLabel(status),
+                type: _jobStatusType(status),
                 showDot: true,
               ),
             ],

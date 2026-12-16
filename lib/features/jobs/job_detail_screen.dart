@@ -424,7 +424,10 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
                         children: [
                           Expanded(
                             child: Text(
-                              '${cr.reason} — ${cr.currency} ${(cr.estimatedPriceMinor / 100).toStringAsFixed(2)}',
+                              // Price is for office roles only.
+                              canManagePortal
+                                  ? '${cr.reason} — ${cr.currency} ${(cr.estimatedPriceMinor / 100).toStringAsFixed(2)}'
+                                  : cr.reason,
                               style: AeraTypography.bodySm.copyWith(
                                 fontSize: 12,
                                 fontWeight: FontWeight.w600,
@@ -1384,29 +1387,31 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
                   ),
                 ],
 
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: AeraButton(
-                        text: 'Create Quote',
-                        variant: AeraButtonVariant.secondary,
-                        onPressed: () => context.push(
-                          '/create-quote?customerId=${job.customer.id}&jobId=${job.id}',
+                if (canManagePortal) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: AeraButton(
+                          text: 'Create Quote',
+                          variant: AeraButtonVariant.secondary,
+                          onPressed: () => context.push(
+                            '/create-quote?customerId=${job.customer.id}&jobId=${job.id}',
+                          ),
                         ),
                       ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: AeraButton(
-                        text: 'Create Invoice',
-                        variant: AeraButtonVariant.outline,
-                        onPressed: () =>
-                            context.push('/create-invoice?jobId=${job.id}'),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: AeraButton(
+                          text: 'Create Invoice',
+                          variant: AeraButtonVariant.outline,
+                          onPressed: () =>
+                              context.push('/create-invoice?jobId=${job.id}'),
+                        ),
                       ),
-                    ),
-                  ],
-                ),
+                    ],
+                  ),
+                ],
                 const SizedBox(height: 24),
               ],
             );

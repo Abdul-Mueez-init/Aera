@@ -176,6 +176,7 @@ class _HandshakeCodeSheetState extends ConsumerState<HandshakeCodeSheet> {
       const SizedBox(height: 16),
       AeraButton(
         text: 'Start job',
+        height: 56,
         icon: const Icon(Icons.play_arrow, size: 18, color: Colors.white),
         isLoading: _submitting,
         onPressed: _canSubmit ? _submit : null,
@@ -222,6 +223,7 @@ class _HandshakeCodeSheetState extends ConsumerState<HandshakeCodeSheet> {
       if (widget.dispatchPhone != null)
         AeraButton(
           text: 'Call dispatch',
+          height: 56,
           icon: const Icon(Icons.phone, size: 18, color: Colors.white),
           onPressed: _callDispatch,
         ),
