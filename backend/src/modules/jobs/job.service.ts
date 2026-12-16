@@ -125,6 +125,44 @@ function jsonSafe<T>(value: T): T {
   ) as T;
 }
 
+// Keys that carry money in free-form JSON a technician can read or write
+// (JobFinding.likelyParts). Technicians never see or store prices; the
+// office prices work afterwards. Matching is case-insensitive.
+const TECHNICIAN_HIDDEN_PRICE_KEYS = new Set([
+  "unitpriceminor",
+  "totalminor",
+  "priceminor",
+  "estimatedpriceminor",
+  "costminor",
+  "amountminor",
+  "unitprice",
+  "price",
+  "cost",
+  "total",
+]);
+
+/**
+ * Returns a copy of `value` with every price-like key removed, at any depth
+ * (arrays and plain objects). Non-object values pass through untouched.
+ */
+export function stripPriceKeys(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((entry) => stripPriceKeys(entry));
+  }
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value as Record<string, unknown>)
+        .filter(([key]) => !TECHNICIAN_HIDDEN_PRICE_KEYS.has(key.toLowerCase()))
+        .map(([key, nested]) => [key, stripPriceKeys(nested)]),
+    );
+  }
+  return value;
+}
+
+function isTechnician(context: AuthContext): boolean {
+  return context.role === "TECHNICIAN";
+}
+
 function jobAccessWhere(context: AuthContext) {
   return {
     companyId: context.companyId,
@@ -224,8 +262,9 @@ function jobSelect() {
   } as const;
 }
 
-// Role-specific select for technicians: redacts customer contact details and invoice financial data
-// Technicians need customer name and service address to perform the job, but not email/phone or billing data
+// Role-specific select for technicians: no customer email, no prices of any
+// kind (approved-quote line items carry description/quantity only).
+// Customer phone is included for assigned-technician calling — see below.
 function technicianJobSelect() {
   return {
     id: true,
@@ -253,7 +292,11 @@ function technicianJobSelect() {
         id: true,
         firstName: true,
         lastName: true,
-        // Redacted: email, phone - technicians don't need customer contact details
+        // Phone is exposed so the technician can call the customer. This is
+        // safe ONLY because every caller scopes jobs to the assigned
+        // technician (jobAccessWhere / assertCanViewJob). Email stays
+        // redacted. Do not reuse this select on an unscoped query.
+        phone: true,
       },
     },
     serviceAddress: {
@@ -271,7 +314,7 @@ function technicianJobSelect() {
     assignedTechnician: {
       select: { id: true, firstName: true, lastName: true, email: true },
     },
-    // Same approved-scope exposure as the staff select (Phase 6.1).
+    // Approved scope WITHOUT money: technicians never receive prices.
     quotes: {
       where: { status: "APPROVED" },
       orderBy: { createdAt: "desc" as const },
@@ -284,8 +327,6 @@ function technicianJobSelect() {
           select: {
             description: true,
             quantity: true,
-            unitPriceMinor: true,
-            totalMinor: true,
           },
         },
       },
@@ -501,6 +542,18 @@ export async function createJob(context: AuthContext, input: JobInput) {
   });
 }
 
+// Technician part rows carry no price (the office prices parts afterwards).
+function partSelectFor(context: AuthContext) {
+  return {
+    id: true,
+    name: true,
+    quantity: true,
+    currency: true,
+    createdAt: true,
+    ...(isTechnician(context) ? {} : { unitPriceMinor: true }),
+  } as const;
+}
+
 export async function getJob(context: AuthContext, jobId: string) {
   const jobMeta = await prisma.job.findFirst({
     where: { id: jobId, companyId: context.companyId },
@@ -569,14 +622,7 @@ export async function getJob(context: AuthContext, jobId: string) {
       parts: {
         orderBy: { createdAt: "desc" },
         take: 100, // Limit parts to prevent unbounded loading
-        select: {
-          id: true,
-          name: true,
-          quantity: true,
-          unitPriceMinor: true,
-          currency: true,
-          createdAt: true,
-        },
+        select: partSelectFor(context),
       },
       // Technicians only see invoice existence and status, not financial data
       invoices: {
@@ -1247,14 +1293,7 @@ export async function addJobPart(
       unitPriceMinor: BigInt(input.unitPriceMinor),
       currency: input.currency.toUpperCase(),
     },
-    select: {
-      id: true,
-      name: true,
-      quantity: true,
-      unitPriceMinor: true,
-      currency: true,
-      createdAt: true,
-    },
+    select: partSelectFor(context),
   });
   return jsonSafe(part);
 }
@@ -1308,12 +1347,20 @@ export async function addJobFinding(
       summary: input.summary.trim(),
       recommendedWork: input.recommendedWork?.trim() || undefined,
       equipmentInfo: input.equipmentInfo as object | undefined,
-      likelyParts: input.likelyParts as object | undefined,
+      // Technician-supplied prices are discarded, not rejected, so queued
+      // offline writes from older app builds still sync.
+      likelyParts: (isTechnician(context)
+        ? stripPriceKeys(input.likelyParts)
+        : input.likelyParts) as object | undefined,
       estimatedLaborMinutes: input.estimatedLaborMinutes,
       customerVisible: input.customerVisible ?? false,
     },
   });
-  return jsonSafe(finding);
+  return jsonSafe(
+    isTechnician(context)
+      ? { ...finding, likelyParts: stripPriceKeys(finding.likelyParts) }
+      : finding,
+  );
 }
 
 export async function listJobFindings(
@@ -1346,7 +1393,16 @@ export async function listJobFindings(
       author: { select: { id: true, firstName: true, lastName: true } },
     },
   });
-  return jsonSafe(findings);
+  // Rows written by the office (or by older builds) may carry prices inside
+  // likelyParts; technicians never see them.
+  return jsonSafe(
+    isTechnician(context)
+      ? findings.map((finding) => ({
+          ...finding,
+          likelyParts: stripPriceKeys(finding.likelyParts),
+        }))
+      : findings,
+  );
 }
 
 export async function reviewCompletedJob(
@@ -1464,6 +1520,9 @@ export async function createJobChangeRequest(
       currency: input.currency.toUpperCase(),
       evidencePhotoIds: input.evidencePhotoIds,
     },
+    // The price is still stored (A2 makes it optional); it is never echoed
+    // back to a technician.
+    ...(isTechnician(context) ? { omit: { estimatedPriceMinor: true } } : {}),
   });
   // Phase 6.5 — staff (OWNER/DISPATCHER) are notified; no recipientUserId
   // means the company-event role fan-out applies.
@@ -1707,13 +1766,12 @@ async function getChangeRequestJob(
   return { job, changeRequest };
 }
 
-const changeRequestSelect = {
+const changeRequestBaseSelect = {
   id: true,
   jobId: true,
   technicianId: true,
   reason: true,
   description: true,
-  estimatedPriceMinor: true,
   currency: true,
   status: true,
   evidencePhotoIds: true,
@@ -1723,6 +1781,14 @@ const changeRequestSelect = {
   createdAt: true,
   technician: { select: { firstName: true, lastName: true } },
 } as const;
+
+// Technicians never receive the estimated price; office responses keep it.
+function changeRequestSelectFor(context: AuthContext) {
+  return {
+    ...changeRequestBaseSelect,
+    ...(isTechnician(context) ? {} : { estimatedPriceMinor: true }),
+  } as const;
+}
 
 export async function listJobChangeRequests(
   context: AuthContext,
@@ -1743,7 +1809,7 @@ export async function listJobChangeRequests(
   const requests = await prisma.jobChangeRequest.findMany({
     where: { companyId: context.companyId, jobId },
     orderBy: { createdAt: "desc" },
-    select: changeRequestSelect,
+    select: changeRequestSelectFor(context),
   });
   return jsonSafe(requests);
 }
@@ -1964,7 +2030,7 @@ export async function authorizeJobChangeRequest(
       authorizedBy: context.userId,
       authorizedAt: new Date(),
     },
-    select: changeRequestSelect,
+    select: changeRequestSelectFor(context),
   });
   return jsonSafe(updated);
 }
@@ -1996,7 +2062,7 @@ export async function declineJobChangeRequest(
   const updated = await prisma.jobChangeRequest.update({
     where: { id: changeRequest.id },
     data: { status: "DECLINED" },
-    select: changeRequestSelect,
+    select: changeRequestSelectFor(context),
   });
   return jsonSafe(updated);
 }
@@ -2025,7 +2091,7 @@ export async function withdrawJobChangeRequest(
   const updated = await prisma.jobChangeRequest.update({
     where: { id: changeRequest.id },
     data: { status: "WITHDRAWN" },
-    select: changeRequestSelect,
+    select: changeRequestSelectFor(context),
   });
   return jsonSafe(updated);
 }
