@@ -25,6 +25,7 @@ import '../../features/onboarding/providers/onboarding_wizard_provider.dart';
 import '../../features/dashboard/dashboard_screen.dart';
 import '../../features/jobs/jobs_screen.dart';
 import '../../features/jobs/job_detail_screen.dart';
+import '../../features/jobs/job_pricing_screen.dart';
 import '../../features/calendar/calendar_screen.dart';
 import '../../features/calendar/booking_settings_screen.dart';
 import '../../features/calendar/team_availability_screen.dart';
@@ -369,6 +370,14 @@ final List<RouteBase> _staffRoutes = [
   ),
 
   // Sub-routes for Jobs & Customers Details
+  // Deliberately not under '/jobs/': technicians may open anything there.
+  GoRoute(
+    path: '/job-pricing/:jobId',
+    builder: (context, state) {
+      final jobId = state.pathParameters['jobId'] ?? '';
+      return JobPricingScreen(jobId: jobId);
+    },
+  ),
   GoRoute(
     path: '/jobs/:jobId',
     builder: (context, state) {

@@ -1406,6 +1406,12 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
                       ),
                     ],
                   ),
+                  const SizedBox(height: 10),
+                  AeraButton(
+                    text: 'Price items',
+                    variant: AeraButtonVariant.outline,
+                    onPressed: () => context.push('/job-pricing/${job.id}'),
+                  ),
                 ],
                 const SizedBox(height: 24),
               ],

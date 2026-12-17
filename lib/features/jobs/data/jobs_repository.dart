@@ -985,6 +985,32 @@ class JobsRepository {
   }
 
   /// Staff: turn an OPEN change request into a CHANGE_ORDER quote.
+  /// Office pricing (OWNER/DISPATCHER). 409 JOB_ALREADY_INVOICED once the
+  /// job has an invoice.
+  Future<void> priceJobPart(
+    String jobId,
+    String partId,
+    int unitPriceMinor,
+  ) async {
+    await _client.patch(
+      '/api/v1/jobs/$jobId/parts/$partId',
+      body: {'unitPriceMinor': unitPriceMinor},
+    );
+  }
+
+  /// Office pricing (OWNER/DISPATCHER). 409 CHANGE_REQUEST_NOT_OPEN unless
+  /// the request is still OPEN.
+  Future<void> priceChangeRequest(
+    String jobId,
+    String changeRequestId,
+    int estimatedPriceMinor,
+  ) async {
+    await _client.patch(
+      '/api/v1/jobs/$jobId/change-requests/$changeRequestId',
+      body: {'estimatedPriceMinor': estimatedPriceMinor},
+    );
+  }
+
   Future<void> quoteChangeRequest(String jobId, String changeRequestId) async {
     await _client.post(
       '/api/v1/jobs/$jobId/change-requests/$changeRequestId/quote',
