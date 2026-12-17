@@ -19,6 +19,7 @@ import '../customers/providers/customers_provider.dart';
 import '../technician/widgets/handshake_code_sheet.dart';
 import '../invoices/data/invoices_repository.dart';
 import '../invoices/providers/invoices_provider.dart';
+import '../invoices/widgets/unpriced_items_dialog.dart';
 import 'data/jobs_repository.dart' show Job, Technician, jobsRepositoryProvider;
 import 'job_price_label.dart';
 import 'providers/jobs_provider.dart';
@@ -123,7 +124,14 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
         context.push('/invoices/${invoice.id}');
       }
     } on ApiException catch (e) {
-      if (e.code == 'INVOICE_ZERO_AMOUNT') {
+      if (e.code == 'INVOICE_UNPRICED_ITEMS') {
+        if (!mounted) return;
+        await showUnpricedItemsDialog(
+          context,
+          jobId: widget.jobId,
+          details: e.details,
+        );
+      } else if (e.code == 'INVOICE_ZERO_AMOUNT') {
         if (!mounted) return;
         final confirmZero = await showDialog<bool>(
           context: context,

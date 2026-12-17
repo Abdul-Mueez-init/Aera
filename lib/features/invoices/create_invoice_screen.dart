@@ -11,6 +11,7 @@ import '../../core/widgets/aera_card.dart';
 import '../jobs/data/jobs_repository.dart';
 import 'data/invoices_repository.dart';
 import 'providers/invoices_provider.dart';
+import 'widgets/unpriced_items_dialog.dart';
 
 /// Screen-local, autoDispose: deliberately does NOT reuse the shared
 /// `jobsQueryProvider`/`jobsListProvider` pair, since those back the global
@@ -110,6 +111,16 @@ class _CreateInvoiceScreenState extends ConsumerState<CreateInvoiceScreen> {
         context.pushReplacement('/invoices/${invoice.id}');
       }
     } on ApiException catch (e) {
+      if (e.code == 'INVOICE_UNPRICED_ITEMS') {
+        if (mounted) {
+          await showUnpricedItemsDialog(
+            context,
+            jobId: jobId,
+            details: e.details,
+          );
+        }
+        return;
+      }
       // A fresh $0 generation is rejected with INVOICE_ZERO_AMOUNT unless
       // allowZeroAmount is set — mirror the job-detail flow: warn with the
       // placeholder dialog first, then retry with the flag on confirm.

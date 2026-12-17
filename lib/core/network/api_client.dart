@@ -99,7 +99,9 @@ class ApiClient {
         statusCode: response.statusCode,
         code: err['code']?.toString() ?? 'ERROR',
         message: err['message']?.toString() ?? 'Unknown error',
-        details: err['details'],
+        // The API puts structured error payloads in a top-level `data`
+        // field, beside `error` (backend common/errors.ts).
+        details: decoded['data'] ?? err['details'],
       );
     }
 
