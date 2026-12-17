@@ -181,7 +181,7 @@ class TechnicianRepository {
     String jobId, {
     required String name,
     required double quantity,
-    required int unitPriceMinor,
+    int? unitPriceMinor,
     required String currency,
   }) async {
     final res = await _client.post(
@@ -189,7 +189,7 @@ class TechnicianRepository {
       body: {
         'name': name.trim(),
         'quantity': quantity,
-        'unitPriceMinor': unitPriceMinor,
+        'unitPriceMinor': ?unitPriceMinor,
         'currency': currency.toUpperCase(),
       },
     );

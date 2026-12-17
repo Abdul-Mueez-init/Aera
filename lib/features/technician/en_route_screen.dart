@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../../core/network/api_response.dart';
 import '../../core/theme/aera_colors.dart';
 import '../../core/theme/aera_radii.dart';
 import '../../core/theme/aera_typography.dart';
+import '../../core/utils/dialer.dart';
 import '../../core/utils/map_links.dart';
 import '../../core/widgets/aera_app_bar.dart';
 import '../../core/widgets/aera_button.dart';
@@ -115,17 +115,11 @@ class _EnRouteScreenState extends ConsumerState<EnRouteScreen> {
         ?.value;
     if (job == null || job.customer.phone == null) return;
 
-    final phoneUrl = 'tel:${job.customer.phone}';
-    final uri = Uri.parse(phoneUrl);
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri);
-    } else {
-      if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('Could not make call')));
-      }
-    }
+    final opened = await ref.read(dialerProvider)(job.customer.phone!);
+    if (opened || !mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Could not make call')));
   }
 
   @override

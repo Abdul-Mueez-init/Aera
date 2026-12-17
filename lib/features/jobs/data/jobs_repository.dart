@@ -198,11 +198,15 @@ class JobPart {
   final String id;
   final String name;
   final double quantity;
-  final int unitPriceMinor;
+  /// Null when unpriced, or withheld from technicians. Never treat as 0.
+  final int? unitPriceMinor;
   final String currency;
   final DateTime createdAt;
 
-  int get totalMinor => (quantity * unitPriceMinor).round();
+  int? get totalMinor {
+    final price = unitPriceMinor;
+    return price == null ? null : (quantity * price).round();
+  }
 
   factory JobPart.fromJson(Map<String, dynamic> json) => JobPart(
     id: json['id'] as String,
@@ -210,7 +214,7 @@ class JobPart {
     // quantity is a Postgres Decimal, serialized as a JSON string.
     quantity: double.tryParse(json['quantity']?.toString() ?? '') ?? 0,
     // unitPriceMinor is a Postgres BigInt, serialized as a JSON string.
-    unitPriceMinor: int.tryParse(json['unitPriceMinor']?.toString() ?? '') ?? 0,
+    unitPriceMinor: int.tryParse(json['unitPriceMinor']?.toString() ?? ''),
     currency: json['currency'] as String? ?? 'USD',
     createdAt:
         (DateTime.tryParse(json['createdAt'] as String? ?? '') ??
@@ -311,7 +315,8 @@ class JobChangeRequest {
   final String jobId;
   final String reason;
   final String description;
-  final int estimatedPriceMinor;
+  /// Null when unpriced, or withheld from technicians. Never treat as 0.
+  final int? estimatedPriceMinor;
   final String currency;
   final String status;
   final String? authorizationReason;
@@ -332,8 +337,9 @@ class JobChangeRequest {
       jobId: json['jobId'] as String? ?? '',
       reason: json['reason'] as String? ?? '',
       description: json['description'] as String? ?? '',
-      estimatedPriceMinor:
-          int.tryParse(json['estimatedPriceMinor']?.toString() ?? '') ?? 0,
+      estimatedPriceMinor: int.tryParse(
+        json['estimatedPriceMinor']?.toString() ?? '',
+      ),
       currency: json['currency'] as String? ?? 'USD',
       status: json['status'] as String? ?? 'OPEN',
       authorizationReason: json['authorizationReason'] as String?,
@@ -387,14 +393,15 @@ class JobScopeItem {
 
   final String description;
   final double quantity;
-  final int unitPriceMinor;
-  final int totalMinor;
+  /// Null when withheld from technicians. Never treat as 0.
+  final int? unitPriceMinor;
+  final int? totalMinor;
 
   factory JobScopeItem.fromJson(Map<String, dynamic> json) => JobScopeItem(
     description: json['description'] as String? ?? '',
     quantity: double.tryParse(json['quantity']?.toString() ?? '') ?? 0,
-    unitPriceMinor: int.tryParse(json['unitPriceMinor']?.toString() ?? '') ?? 0,
-    totalMinor: int.tryParse(json['totalMinor']?.toString() ?? '') ?? 0,
+    unitPriceMinor: int.tryParse(json['unitPriceMinor']?.toString() ?? ''),
+    totalMinor: int.tryParse(json['totalMinor']?.toString() ?? ''),
   );
 }
 
@@ -962,7 +969,7 @@ class JobsRepository {
     String jobId, {
     required String reason,
     required String description,
-    required int estimatedPriceMinor,
+    int? estimatedPriceMinor,
     required String currency,
   }) async {
     final res = await _client.post(
@@ -970,7 +977,7 @@ class JobsRepository {
       body: {
         'reason': reason.trim(),
         'description': description.trim(),
-        'estimatedPriceMinor': estimatedPriceMinor,
+        'estimatedPriceMinor': ?estimatedPriceMinor,
         'currency': currency.toUpperCase(),
       },
     );

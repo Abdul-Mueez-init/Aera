@@ -12,6 +12,7 @@ import '../../core/widgets/aera_card.dart';
 import '../../core/widgets/aera_status_chip.dart';
 import '../../core/widgets/aera_text_field.dart';
 import '../../core/widgets/text_prompt_dialog.dart';
+import '../auth/providers/auth_provider.dart';
 import '../equipment/providers/equipment_provider.dart';
 import '../equipment/widgets/job_equipment_section.dart';
 import '../jobs/data/jobs_repository.dart';
@@ -126,7 +127,15 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
     }
   }
 
+  /// Only office roles type prices; anything else, including a role not yet
+  /// known, is treated as a technician.
+  bool _canEnterPrices() {
+    final role = ref.read(currentRoleProvider);
+    return role == 'OWNER' || role == 'DISPATCHER';
+  }
+
   Future<void> _addPart() async {
+    final canPrice = _canEnterPrices();
     final nameController = TextEditingController();
     final qtyController = TextEditingController(text: '1');
     final priceController = TextEditingController();
@@ -156,15 +165,17 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
                 decimal: true,
               ),
             ),
-            const SizedBox(height: 12),
-            AeraTextField(
-              label: 'Unit price (in whole currency units, e.g. 25.00)',
-              hintText: '0.00',
-              controller: priceController,
-              keyboardType: const TextInputType.numberWithOptions(
-                decimal: true,
+            if (canPrice) ...[
+              const SizedBox(height: 12),
+              AeraTextField(
+                label: 'Unit price (in whole currency units, e.g. 25.00)',
+                hintText: '0.00',
+                controller: priceController,
+                keyboardType: const TextInputType.numberWithOptions(
+                  decimal: true,
+                ),
               ),
-            ),
+            ],
           ],
         ),
         actions: [
@@ -198,9 +209,12 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
     if (name.isEmpty ||
         quantity == null ||
         quantity <= 0 ||
-        unitPrice == null ||
-        unitPrice < 0) {
-      _showMessage('Enter a valid part name, quantity, and price');
+        (canPrice && (unitPrice == null || unitPrice < 0))) {
+      _showMessage(
+        canPrice
+            ? 'Enter a valid part name, quantity, and price'
+            : 'Enter a valid part name and quantity',
+      );
       return;
     }
 
@@ -213,7 +227,7 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
             jobLabel: _jobLabel(),
             name: name,
             quantity: quantity,
-            unitPriceMinor: (unitPrice * 100).round(),
+            unitPriceMinor: canPrice ? (unitPrice! * 100).round() : null,
             currency: 'USD',
           );
       _afterWrite(result, sentMessage: 'Part logged');
@@ -330,6 +344,7 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
   }
 
   Future<void> _requestChange() async {
+    final canPrice = _canEnterPrices();
     final reasonController = TextEditingController();
     final descriptionController = TextEditingController();
     final priceController = TextEditingController();
@@ -359,14 +374,16 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
                 controller: descriptionController,
                 maxLines: 3,
               ),
-              const SizedBox(height: 12),
-              AeraTextField(
-                label: 'Estimated price (e.g. 150.00)',
-                controller: priceController,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
+              if (canPrice) ...[
+                const SizedBox(height: 12),
+                AeraTextField(
+                  label: 'Estimated price (e.g. 150.00)',
+                  controller: priceController,
+                  keyboardType: const TextInputType.numberWithOptions(
+                    decimal: true,
+                  ),
                 ),
-              ),
+              ],
             ],
           ),
         ),
@@ -400,10 +417,13 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
     if (result != true ||
         reason.isEmpty ||
         description.isEmpty ||
-        price == null ||
-        price < 0) {
+        (canPrice && (price == null || price < 0))) {
       if (result == true) {
-        _showMessage('Enter a reason, description, and price');
+        _showMessage(
+          canPrice
+              ? 'Enter a reason, description, and price'
+              : 'Enter a reason and description',
+        );
       }
       return;
     }
@@ -416,7 +436,7 @@ class _WorkInProgressScreenState extends ConsumerState<WorkInProgressScreen> {
             widget.jobId,
             reason: reason,
             description: description,
-            estimatedPriceMinor: (price * 100).round(),
+            estimatedPriceMinor: canPrice ? (price! * 100).round() : null,
             currency: 'USD',
           );
       _refreshEverywhere();

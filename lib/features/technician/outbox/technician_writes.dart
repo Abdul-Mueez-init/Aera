@@ -74,7 +74,7 @@ class TechnicianWrites {
     required String jobLabel,
     required String name,
     required double quantity,
-    required int unitPriceMinor,
+    int? unitPriceMinor,
     required String currency,
   }) => _submit(
     jobId: jobId,
@@ -85,7 +85,7 @@ class TechnicianWrites {
     body: {
       'name': name.trim(),
       'quantity': quantity,
-      'unitPriceMinor': unitPriceMinor,
+      'unitPriceMinor': ?unitPriceMinor,
       'currency': currency.toUpperCase(),
     },
   );

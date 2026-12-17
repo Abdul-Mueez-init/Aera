@@ -5,6 +5,7 @@ import 'package:intl/intl.dart';
 import '../../core/network/api_response.dart';
 import '../../core/theme/aera_colors.dart';
 import '../../core/theme/aera_typography.dart';
+import '../../core/utils/dialer.dart';
 import '../../core/utils/map_links.dart';
 import '../../core/widgets/aera_app_bar.dart';
 import '../../core/widgets/aera_button.dart';
@@ -109,6 +110,14 @@ class _JobBriefScreenState extends ConsumerState<JobBriefScreen> {
         context,
       ).showSnackBar(const SnackBar(content: Text('Could not open maps')));
     }
+  }
+
+  Future<void> _callCustomer(String phone) async {
+    final opened = await ref.read(dialerProvider)(phone);
+    if (opened || !mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('Could not open phone dialer for $phone')),
+    );
   }
 
   @override
@@ -327,25 +336,18 @@ class _JobBriefScreenState extends ConsumerState<JobBriefScreen> {
                         ],
                       ),
                     ],
-                    if (job.customer.email != null) ...[
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          const Icon(
-                            Icons.email_outlined,
-                            size: 15,
-                            color: AeraColors.inkSoft,
-                          ),
-                          const SizedBox(width: 6),
-                          Expanded(
-                            child: Text(
-                              job.customer.email!,
-                              style: AeraTypography.bodySm,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                        ],
+                    if (job.customer.phone?.trim().isNotEmpty ?? false) ...[
+                      const SizedBox(height: 12),
+                      AeraButton(
+                        text: 'Call',
+                        height: 56,
+                        variant: AeraButtonVariant.secondary,
+                        icon: const Icon(
+                          Icons.phone,
+                          size: 18,
+                          color: AeraColors.ink,
+                        ),
+                        onPressed: () => _callCustomer(job.customer.phone!),
                       ),
                     ],
                   ],

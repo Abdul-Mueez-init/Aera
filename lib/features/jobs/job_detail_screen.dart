@@ -2,11 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../../core/network/api_response.dart';
 import '../../core/theme/aera_colors.dart';
 import '../../core/theme/aera_radii.dart';
 import '../../core/theme/aera_typography.dart';
+import '../../core/utils/dialer.dart';
 import '../../core/utils/map_links.dart';
 import '../../core/widgets/aera_app_bar.dart';
 import '../../core/widgets/aera_button.dart';
@@ -20,6 +20,7 @@ import '../technician/widgets/handshake_code_sheet.dart';
 import '../invoices/data/invoices_repository.dart';
 import '../invoices/providers/invoices_provider.dart';
 import 'data/jobs_repository.dart' show Job, Technician, jobsRepositoryProvider;
+import 'job_price_label.dart';
 import 'providers/jobs_provider.dart';
 import 'widgets/job_callback_card.dart';
 import 'widgets/job_portal_card.dart';
@@ -99,14 +100,8 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
   }
 
   Future<void> _callCustomer(String phone) async {
-    final uri = Uri(scheme: 'tel', path: phone.replaceAll(' ', ''));
-    try {
-      if (await canLaunchUrl(uri)) {
-        await launchUrl(uri);
-        return;
-      }
-    } catch (_) {}
-    if (mounted) {
+    final opened = await ref.read(dialerProvider)(phone);
+    if (!opened && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text('Could not open phone dialer for $phone')),
       );
@@ -426,7 +421,7 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
                             child: Text(
                               // Price is for office roles only.
                               canManagePortal
-                                  ? '${cr.reason} — ${cr.currency} ${(cr.estimatedPriceMinor / 100).toStringAsFixed(2)}'
+                                  ? '${cr.reason} — ${jobPriceLabel(cr.estimatedPriceMinor, cr.currency)}'
                                   : cr.reason,
                               style: AeraTypography.bodySm.copyWith(
                                 fontSize: 12,

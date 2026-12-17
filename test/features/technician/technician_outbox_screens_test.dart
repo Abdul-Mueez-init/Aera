@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:aera/core/network/api_client.dart';
+import 'package:aera/features/auth/providers/auth_provider.dart';
 import 'package:aera/features/equipment/data/equipment_repository.dart';
 import 'package:aera/features/jobs/data/jobs_repository.dart';
 import 'package:aera/features/technician/complete_job_screen.dart';
@@ -73,7 +74,7 @@ class _FakeJobsRepository extends JobsRepository {
     String jobId, {
     required String reason,
     required String description,
-    required int estimatedPriceMinor,
+    int? estimatedPriceMinor,
     required String currency,
   }) async => throw changeRequestError;
 }
@@ -127,6 +128,7 @@ class _Env {
   final repo = _FakeJobsRepository(_jobJson());
 
   List<Override> get overrides => [
+    currentRoleProvider.overrideWithValue('TECHNICIAN'),
     jobsRepositoryProvider.overrideWithValue(repo),
     // These tests are about writes, so nothing is cached.
     technicianReadCacheProvider.overrideWithValue(null),
@@ -218,7 +220,6 @@ void main() {
       final fields = find.byType(TextField);
       await tester.enterText(fields.at(0), 'Extra damage');
       await tester.enterText(fields.at(1), 'Replace the coil');
-      await tester.enterText(fields.at(2), '150.00');
       await tester.tap(find.text('Submit'));
       await tester.pumpAndSettle();
 

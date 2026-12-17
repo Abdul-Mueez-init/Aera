@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:aera/core/network/api_client.dart';
 import 'package:aera/core/widgets/aera_button.dart';
+import 'package:aera/features/auth/providers/auth_provider.dart';
 import 'package:aera/features/equipment/data/equipment_repository.dart';
 import 'package:aera/features/jobs/data/jobs_repository.dart';
 import 'package:aera/features/technician/complete_job_screen.dart';
@@ -140,6 +141,7 @@ Future<void> _pump(
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        currentRoleProvider.overrideWithValue('TECHNICIAN'),
         jobsRepositoryProvider.overrideWithValue(
           _FakeJobsRepository(job, changeRequests),
         ),
@@ -378,7 +380,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 500));
 
       expect(
-        find.text('Enter a valid part name, quantity, and price'),
+        find.text('Enter a valid part name and quantity'),
         findsOneWidget,
       );
       expect(
