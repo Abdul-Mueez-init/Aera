@@ -131,6 +131,18 @@ export interface GenerateInvoiceOptions {
   allowZeroAmount?: boolean;
 }
 
+/**
+ * A billable item that has no price yet (technician-logged part or
+ * authorized change request the office has not priced). Unpriced items are
+ * never invoiced at $0: invoice generation refuses, the completion
+ * auto-invoice path skips, and the preview lists them.
+ */
+export type UnpricedInvoiceItem = {
+  id: string;
+  kind: "JOB_PART" | "AUTHORIZATION";
+  name: string;
+};
+
 type InvoiceItemDraft = {
   description: string;
   quantity: string | number | { toString(): string };
@@ -154,9 +166,11 @@ type InvoiceDraft = {
     id: string;
     name: string;
     quantity: { toString(): string };
-    unitPriceMinor: bigint;
+    unitPriceMinor: bigint | null;
     currency: string;
   }[];
+  /** Billable items with no price yet; non-empty blocks invoicing. */
+  unpricedItems: UnpricedInvoiceItem[];
   subtotalMinor: bigint;
   discountMinor: bigint;
   taxMinor: bigint;
@@ -226,9 +240,36 @@ async function buildInvoiceDraft(
       }))
     : [];
 
+  // Unpriced billable items (A2): only items that would become invoice
+  // lines count. Computed before the line builders so the zero-amount
+  // fallbacks below never mask them.
+  const hasQuoteItems = quotes.some((q) => q.items.length > 0);
+  const usePartLines =
+    !hasQuoteItems &&
+    job.parts.length > 0 &&
+    (!scopeLinesEnabled || !hasApprovedScope);
+  const billedChangeRequests =
+    scopeLinesEnabled && !hasApprovedChangeOrder ? authorizedChangeRequests : [];
+  const unpricedItems: UnpricedInvoiceItem[] = [
+    ...(usePartLines ? job.parts : [])
+      .filter((part) => part.unitPriceMinor === null)
+      .map((part) => ({
+        id: part.id,
+        kind: "JOB_PART" as const,
+        name: part.name,
+      })),
+    ...billedChangeRequests
+      .filter((changeRequest) => changeRequest.estimatedPriceMinor === null)
+      .map((changeRequest) => ({
+        id: changeRequest.id,
+        kind: "AUTHORIZATION" as const,
+        name: changeRequest.reason,
+      })),
+  ];
+
   let items: InvoiceItemDraft[];
 
-  if (quotes.some((q) => q.items.length > 0)) {
+  if (hasQuoteItems) {
     // Merge every approved quote's line items in approval order; sortOrder
     // is reassigned sequentially across the merged list.
     let sortOrder = 0;
@@ -243,22 +284,29 @@ async function buildInvoiceDraft(
         sourceId: item.id,
       })),
     );
-  } else if (
-    job.parts.length > 0 &&
-    (!scopeLinesEnabled || !hasApprovedScope)
-  ) {
-    items = job.parts.map((part, index) => ({
-      description: part.name,
-      quantity: part.quantity,
-      unitPriceMinor: part.unitPriceMinor,
-      totalMinor: calculateLineItemTotal(
-        part.unitPriceMinor,
-        part.quantity.toString(),
-      ),
-      sortOrder: index,
-      sourceType: "JOB_PART",
-      sourceId: part.id,
-    }));
+  } else if (usePartLines) {
+    // Unpriced parts are excluded here (never a $0 line); they are reported
+    // in unpricedItems and block invoicing at the caller.
+    items = [];
+    for (const part of job.parts) {
+      if (part.unitPriceMinor === null) continue;
+      items.push({
+        description: part.name,
+        quantity: part.quantity,
+        unitPriceMinor: part.unitPriceMinor,
+        totalMinor: calculateLineItemTotal(
+          part.unitPriceMinor,
+          part.quantity.toString(),
+        ),
+        sortOrder: items.length,
+        sourceType: "JOB_PART",
+        sourceId: part.id,
+      });
+    }
+  } else if (unpricedItems.length > 0) {
+    // Only unpriced authorized change requests would bill: nothing to line
+    // up yet, and no zero-cost courtesy line may stand in for them.
+    items = [];
   } else {
     if (!options.allowZeroAmount) {
       throw new AppError(
@@ -285,16 +333,18 @@ async function buildInvoiceDraft(
   let appendedTotal = BigInt(0);
   if (scopeLinesEnabled && !hasApprovedChangeOrder) {
     for (const changeRequest of authorizedChangeRequests) {
+      const price = changeRequest.estimatedPriceMinor;
+      if (price === null) continue; // reported in unpricedItems
       items.push({
         description: `Authorized change: ${changeRequest.reason}`,
         quantity: 1,
-        unitPriceMinor: changeRequest.estimatedPriceMinor,
-        totalMinor: changeRequest.estimatedPriceMinor,
+        unitPriceMinor: price,
+        totalMinor: price,
         sortOrder: items.length,
         sourceType: "AUTHORIZATION",
         sourceId: changeRequest.id,
       });
-      appendedTotal += changeRequest.estimatedPriceMinor;
+      appendedTotal += price;
     }
   }
 
@@ -305,7 +355,6 @@ async function buildInvoiceDraft(
 
   // Quote-path subtotals sum every approved quote plus appended scope
   // lines; the parts path already sums every item including appended ones.
-  const hasQuoteItems = quotes.some((q) => q.items.length > 0);
   const subtotalMinor = hasQuoteItems
     ? quotes.reduce((sum, q) => sum + q.subtotalMinor, BigInt(0)) +
       appendedTotal
@@ -341,7 +390,11 @@ async function buildInvoiceDraft(
     );
   }
 
-  if (totalMinor === BigInt(0) && !options.allowZeroAmount) {
+  if (
+    totalMinor === BigInt(0) &&
+    !options.allowZeroAmount &&
+    unpricedItems.length === 0
+  ) {
     throw new AppError(
       "INVOICE_ZERO_AMOUNT",
       "Cannot generate a $0 invoice without billable items (approved quote or parts). To generate a zero-cost invoice, set allowZeroAmount to true.",
@@ -353,6 +406,7 @@ async function buildInvoiceDraft(
     job,
     items,
     unapprovedParts,
+    unpricedItems,
     subtotalMinor,
     discountMinor,
     taxMinor,
@@ -360,6 +414,18 @@ async function buildInvoiceDraft(
     currency,
     primaryQuote,
   };
+}
+
+function unpricedItemsError(unpricedItems: UnpricedInvoiceItem[]) {
+  return new AppError(
+    "INVOICE_UNPRICED_ITEMS",
+    "Price every part and change request on this job before generating the invoice",
+    422,
+    {
+      itemIds: unpricedItems.map((item) => item.id),
+      items: unpricedItems,
+    },
+  );
 }
 
 /**
@@ -381,11 +447,13 @@ export async function previewInvoiceFromJob(
     currency: draft.currency,
     items: draft.items,
     unapprovedParts: draft.unapprovedParts,
+    unpricedItems: draft.unpricedItems,
     subtotalMinor: draft.subtotalMinor,
     discountMinor: draft.discountMinor,
     taxMinor: draft.taxMinor,
     totalMinor: draft.totalMinor,
-    issueable: draft.totalMinor !== BigInt(0),
+    issueable:
+      draft.totalMinor !== BigInt(0) && draft.unpricedItems.length === 0,
   });
 }
 
@@ -465,10 +533,10 @@ async function getCompletedJobSource(
   return job;
 }
 
-export async function generateInvoiceFromJob(
+async function generateOrReportUnpriced(
   context: AuthContext,
   jobId: string,
-  options: GenerateInvoiceOptions = {},
+  options: GenerateInvoiceOptions,
   existingTx?: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
 ) {
   const db = existingTx ?? prisma;
@@ -477,10 +545,19 @@ export async function generateInvoiceFromJob(
     select: invoiceSelect,
   });
   if (existing) {
-    return jsonSafe(existing);
+    return { status: "ok" as const, invoice: jsonSafe(existing) };
   }
 
   const draft = await buildInvoiceDraft(context, jobId, db, options);
+  // Never persist while any billable item is unpriced. Reported, not
+  // thrown, so the completion path can skip without aborting its
+  // surrounding transaction.
+  if (draft.unpricedItems.length > 0) {
+    return {
+      status: "unpriced" as const,
+      unpricedItems: draft.unpricedItems,
+    };
+  }
   const {
     job,
     items,
@@ -592,17 +669,63 @@ export async function generateInvoiceFromJob(
       : await prisma.$transaction(async (transaction) =>
           executeCreate(transaction),
         );
-    return jsonSafe(invoice);
+    return { status: "ok" as const, invoice: jsonSafe(invoice) };
   } catch (error) {
     if (isUniqueConstraintError(error)) {
       const invoice = await db.invoice.findFirst({
         where: { companyId: context.companyId, jobId },
         select: invoiceSelect,
       });
-      if (invoice) return jsonSafe(invoice);
+      if (invoice) {
+        return { status: "ok" as const, invoice: jsonSafe(invoice) };
+      }
     }
     throw error;
   }
+}
+
+/**
+ * Office-triggered generation: refuses with 422 INVOICE_UNPRICED_ITEMS
+ * (item ids in `data.itemIds`) while any billable part or authorized
+ * change request is unpriced.
+ */
+export async function generateInvoiceFromJob(
+  context: AuthContext,
+  jobId: string,
+  options: GenerateInvoiceOptions = {},
+  existingTx?: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
+) {
+  const result = await generateOrReportUnpriced(
+    context,
+    jobId,
+    options,
+    existingTx,
+  );
+  if (result.status === "unpriced") {
+    throw unpricedItemsError(result.unpricedItems);
+  }
+  return result.invoice;
+}
+
+/**
+ * Completion auto-invoice path: returns null instead of throwing when
+ * billable items are unpriced, so a technician's completion is never rolled
+ * back (a throw would also abort the caller's transaction). The office
+ * prices the items and generates the invoice afterwards.
+ */
+export async function generateInvoiceFromJobIfPriced(
+  context: AuthContext,
+  jobId: string,
+  options: GenerateInvoiceOptions = {},
+  existingTx?: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
+) {
+  const result = await generateOrReportUnpriced(
+    context,
+    jobId,
+    options,
+    existingTx,
+  );
+  return result.status === "unpriced" ? null : result.invoice;
 }
 
 export async function listInvoices(

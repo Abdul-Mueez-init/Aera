@@ -11,7 +11,7 @@ import {
   assertCanTransitionJob,
   assertCanViewJob,
 } from "./job.policy.js";
-import { generateInvoiceFromJob } from "../invoices/invoice.service.js";
+import { generateInvoiceFromJobIfPriced } from "../invoices/invoice.service.js";
 import {
   getNextCounter,
   getNextJobNumber,
@@ -1571,7 +1571,7 @@ export async function completeJob(
     // Recovers a visit that a previous attempt failed to record.
     await consumeVisitForCompletedJob(context.companyId, jobId);
     if (options?.autoInvoice) {
-      await generateInvoiceFromJob(context, jobId, {
+      await generateInvoiceFromJobIfPriced(context, jobId, {
         allowZeroAmount: options.allowZeroAmountInvoice,
       });
     }
@@ -1674,7 +1674,9 @@ export async function completeJob(
     });
 
     if (options?.autoInvoice && !reviewRequired) {
-      await generateInvoiceFromJob(
+      // Skips (returns null) when billable items are unpriced; completion
+      // itself always succeeds and the office invoices after pricing.
+      await generateInvoiceFromJobIfPriced(
         context,
         jobId,
         { allowZeroAmount: options.allowZeroAmountInvoice },
@@ -1840,16 +1842,25 @@ export async function quoteJobChangeRequest(
     );
   }
   const { createQuote } = await import("../quotes/quote.service.js");
+  // An unpriced request follows the findings precedent: the draft line is
+  // created at 0 as a placeholder and staff price it before sending.
+  const unpriced = changeRequest.estimatedPriceMinor === null;
   const quote = await createQuote(context, {
     customerId: job.customerId,
     jobId,
     kind: "CHANGE_ORDER",
     currency: changeRequest.currency,
+    ...(unpriced
+      ? {
+          assumptions:
+            "Price is a placeholder — the technician's change request was not priced. Review before sending.",
+        }
+      : {}),
     items: [
       {
         description: `${changeRequest.reason}: ${changeRequest.description}`,
         quantity: "1",
-        unitPriceMinor: Number(changeRequest.estimatedPriceMinor),
+        unitPriceMinor: Number(changeRequest.estimatedPriceMinor ?? 0n),
       },
     ],
   });
@@ -2000,6 +2011,13 @@ export async function authorizeJobChangeRequest(
       403,
     );
   }
+  // Resolve the resource first so an id outside the caller's company is a
+  // plain 404 (same as quote/decline/withdraw), before any policy check.
+  const { changeRequest } = await getChangeRequestJob(
+    context,
+    jobId,
+    changeRequestId,
+  );
   const company = await prisma.company.findUniqueOrThrow({
     where: { id: context.companyId },
     select: { emergencyAuthorizationAllowed: true },
@@ -2011,15 +2029,17 @@ export async function authorizeJobChangeRequest(
       422,
     );
   }
-  const { changeRequest } = await getChangeRequestJob(
-    context,
-    jobId,
-    changeRequestId,
-  );
   if (changeRequest.status !== "OPEN") {
     throw new AppError(
       "CHANGE_REQUEST_NOT_OPEN",
       "Only open change requests can be authorized",
+      409,
+    );
+  }
+  if (changeRequest.estimatedPriceMinor === null) {
+    throw new AppError(
+      "CHANGE_REQUEST_UNPRICED",
+      "Price this change request before authorizing it",
       409,
     );
   }

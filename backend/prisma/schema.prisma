@@ -987,7 +987,9 @@ model JobPart {
   jobId          String   @db.Uuid
   name           String
   quantity       Decimal  @db.Decimal(10, 2)
-  unitPriceMinor BigInt
+  // Null = not priced yet. Technicians never supply prices; the office
+  // prices parts afterwards and an unpriced part never invoices at $0.
+  unitPriceMinor BigInt?
   currency       String   @db.Char(3)
   createdAt      DateTime @default(now())
   company        Company  @relation(fields: [companyId], references: [id], onDelete: Cascade)
@@ -1025,7 +1027,8 @@ model JobChangeRequest {
   technicianId        String                 @db.Uuid
   reason              String
   description         String
-  estimatedPriceMinor BigInt
+  // Null = not priced yet (see JobPart.unitPriceMinor).
+  estimatedPriceMinor BigInt?
   currency            String                 @db.Char(3)
   status              JobChangeRequestStatus @default(OPEN)
   evidencePhotoIds    Json?
