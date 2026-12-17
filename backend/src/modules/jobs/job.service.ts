@@ -102,8 +102,10 @@ export interface JobPhotoInput {
 export interface JobPartInput {
   name: string;
   quantity: number;
-  unitPriceMinor: number;
-  currency: string;
+  /** Ignored for technicians (stored null); the office prices afterwards. */
+  unitPriceMinor?: number;
+  /** Defaults to the company's default currency. */
+  currency?: string;
 }
 
 const transitions: Record<JobStatusValue, readonly JobStatusValue[]> = {
@@ -1278,24 +1280,81 @@ export async function addJobPhoto(
   return jsonSafe(photo);
 }
 
+async function companyDefaultCurrency(companyId: string): Promise<string> {
+  const company = await prisma.company.findUniqueOrThrow({
+    where: { id: companyId },
+    select: { defaultCurrency: true },
+  });
+  return company.defaultCurrency;
+}
+
 export async function addJobPart(
   context: AuthContext,
   jobId: string,
   input: JobPartInput,
 ) {
   await assertExecutableJob(context, jobId);
+  // Technicians never type prices. A price sent by one (e.g. a queued
+  // offline write from an older app build) is accepted and discarded so the
+  // write still syncs; the part is stored unpriced (null, never $0) and the
+  // office prices it afterwards. Office-supplied prices are stored.
+  const unitPriceMinor =
+    isTechnician(context) || input.unitPriceMinor === undefined
+      ? null
+      : BigInt(input.unitPriceMinor);
+  const currency =
+    input.currency ?? (await companyDefaultCurrency(context.companyId));
   const part = await prisma.jobPart.create({
     data: {
       companyId: context.companyId,
       jobId,
       name: input.name.trim(),
       quantity: input.quantity,
-      unitPriceMinor: BigInt(input.unitPriceMinor),
-      currency: input.currency.toUpperCase(),
+      unitPriceMinor,
+      currency: currency.toUpperCase(),
     },
     select: partSelectFor(context),
   });
   return jsonSafe(part);
+}
+
+/**
+ * Office pricing of a technician-logged part. Allowed any time before the
+ * job has an invoice (including after completion); never for technicians.
+ */
+export async function priceJobPart(
+  context: AuthContext,
+  jobId: string,
+  partId: string,
+  unitPriceMinor: number,
+) {
+  if (context.role !== "OWNER" && context.role !== "DISPATCHER") {
+    throw new AppError("AUTH_FORBIDDEN", "Only staff can price parts", 403);
+  }
+  const part = await prisma.jobPart.findFirst({
+    where: { id: partId, companyId: context.companyId, jobId },
+    select: { id: true },
+  });
+  if (!part) throw new AppError("RESOURCE_NOT_FOUND", "Part not found", 404);
+  return prisma.$transaction(async (transaction) => {
+    const invoice = await transaction.invoice.findFirst({
+      where: { companyId: context.companyId, jobId },
+      select: { id: true },
+    });
+    if (invoice) {
+      throw new AppError(
+        "JOB_ALREADY_INVOICED",
+        "Parts cannot be re-priced once the job has an invoice",
+        409,
+      );
+    }
+    const updated = await transaction.jobPart.update({
+      where: { id: part.id },
+      data: { unitPriceMinor: BigInt(unitPriceMinor) },
+      select: partSelectFor(context),
+    });
+    return jsonSafe(updated);
+  });
 }
 
 export interface JobFindingInput {
@@ -1463,8 +1522,10 @@ export async function createJobChangeRequest(
   input: {
     reason: string;
     description: string;
-    estimatedPriceMinor: number;
-    currency: string;
+    /** Ignored for technicians (stored null); the office prices afterwards. */
+    estimatedPriceMinor?: number;
+    /** Defaults to the company's default currency. */
+    currency?: string;
     evidencePhotoIds?: string[];
   },
 ) {
@@ -1486,7 +1547,10 @@ export async function createJobChangeRequest(
       422,
     );
   }
-  if (input.estimatedPriceMinor < 0) {
+  if (
+    input.estimatedPriceMinor !== undefined &&
+    input.estimatedPriceMinor < 0
+  ) {
     throw new AppError(
       "VALIDATION_FAILED",
       "Estimated price cannot be negative",
@@ -1509,6 +1573,15 @@ export async function createJobChangeRequest(
       );
     }
   }
+  // Same rule as parts: a technician-supplied estimate is accepted and
+  // discarded (stored null) so queued offline writes still sync; the office
+  // prices the request afterwards. Office-supplied estimates are stored.
+  const estimatedPriceMinor =
+    isTechnician(context) || input.estimatedPriceMinor === undefined
+      ? null
+      : BigInt(input.estimatedPriceMinor);
+  const currency =
+    input.currency ?? (await companyDefaultCurrency(context.companyId));
   const changeRequest = await prisma.jobChangeRequest.create({
     data: {
       companyId: context.companyId,
@@ -1516,12 +1589,11 @@ export async function createJobChangeRequest(
       technicianId: context.userId,
       reason: input.reason.trim(),
       description: input.description.trim(),
-      estimatedPriceMinor: BigInt(input.estimatedPriceMinor),
-      currency: input.currency.toUpperCase(),
+      estimatedPriceMinor,
+      currency: currency.toUpperCase(),
       evidencePhotoIds: input.evidencePhotoIds,
     },
-    // The price is still stored (A2 makes it optional); it is never echoed
-    // back to a technician.
+    // Technicians never receive the estimate field at all.
     ...(isTechnician(context) ? { omit: { estimatedPriceMinor: true } } : {}),
   });
   // Phase 6.5 — staff (OWNER/DISPATCHER) are notified; no recipientUserId
@@ -2111,6 +2183,50 @@ export async function withdrawJobChangeRequest(
   const updated = await prisma.jobChangeRequest.update({
     where: { id: changeRequest.id },
     data: { status: "WITHDRAWN" },
+    select: changeRequestSelectFor(context),
+  });
+  return jsonSafe(updated);
+}
+
+/** Office pricing of an OPEN change request (never for technicians). */
+export async function priceJobChangeRequest(
+  context: AuthContext,
+  jobId: string,
+  changeRequestId: string,
+  estimatedPriceMinor: number,
+) {
+  if (context.role !== "OWNER" && context.role !== "DISPATCHER") {
+    throw new AppError(
+      "AUTH_FORBIDDEN",
+      "Only staff can price change requests",
+      403,
+    );
+  }
+  const { changeRequest } = await getChangeRequestJob(
+    context,
+    jobId,
+    changeRequestId,
+  );
+  // The status guard is part of the write so a concurrent decline,
+  // withdrawal or quote cannot be overtaken by a stale read.
+  const result = await prisma.jobChangeRequest.updateMany({
+    where: {
+      id: changeRequest.id,
+      companyId: context.companyId,
+      jobId,
+      status: "OPEN",
+    },
+    data: { estimatedPriceMinor: BigInt(estimatedPriceMinor) },
+  });
+  if (result.count !== 1) {
+    throw new AppError(
+      "CHANGE_REQUEST_NOT_OPEN",
+      "Only open change requests can be priced",
+      409,
+    );
+  }
+  const updated = await prisma.jobChangeRequest.findFirstOrThrow({
+    where: { id: changeRequest.id, companyId: context.companyId },
     select: changeRequestSelectFor(context),
   });
   return jsonSafe(updated);

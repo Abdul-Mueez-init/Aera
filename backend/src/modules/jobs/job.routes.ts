@@ -24,6 +24,8 @@ import {
   listTechnicianToday,
   listJobs,
   presignJobPhoto,
+  priceJobChangeRequest,
+  priceJobPart,
   transitionJob,
   updateJob,
   type JobStatusValue,
@@ -115,8 +117,17 @@ const partSchema = z.object({
       (value) => Math.abs(value * 100 - Math.round(value * 100)) < 1e-9,
       "Quantity must have at most 2 decimal places",
     ),
+  // Optional: technicians never type prices (a price they send is accepted
+  // and discarded); the office prices afterwards via PATCH.
+  unitPriceMinor: z.number().int().nonnegative().max(100_000_000).optional(),
+  // Defaults to the company's default currency.
+  currency: z
+    .string()
+    .regex(/^[A-Za-z]{3}$/)
+    .optional(),
+});
+const partPriceSchema = z.object({
   unitPriceMinor: z.number().int().nonnegative().max(100_000_000),
-  currency: z.string().regex(/^[A-Za-z]{3}$/),
 });
 const completionSchema = z.object({
   summary: z.string().trim().min(1).max(4000),
@@ -138,9 +149,21 @@ const reviewSchema = z.object({
 const changeRequestSchema = z.object({
   reason: z.string().trim().min(1).max(500),
   description: z.string().trim().min(1).max(4000),
-  estimatedPriceMinor: z.number().int().nonnegative().max(1_000_000_000),
-  currency: z.string().regex(/^[A-Za-z]{3}$/),
+  // Optional for the same reason as part prices (see partSchema).
+  estimatedPriceMinor: z
+    .number()
+    .int()
+    .nonnegative()
+    .max(1_000_000_000)
+    .optional(),
+  currency: z
+    .string()
+    .regex(/^[A-Za-z]{3}$/)
+    .optional(),
   evidencePhotoIds: z.array(z.string().uuid()).max(20).optional(),
+});
+const changeRequestPriceSchema = z.object({
+  estimatedPriceMinor: z.number().int().nonnegative().max(1_000_000_000),
 });
 const authorizeSchema = z.object({
   reason: z.string().trim().min(5).max(1000),
@@ -552,6 +575,49 @@ router.post(
         request.auth!,
         routeId(request.params.jobId),
         parsed.data,
+      ),
+    });
+  },
+);
+
+router.patch(
+  "/:jobId/parts/:partId",
+  requireAuth,
+  requireRole(...managerRoles),
+  async (request, response) => {
+    const parsed = partPriceSchema.safeParse(request.body);
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+    response.status(200).json({
+      data: await priceJobPart(
+        request.auth!,
+        routeId(request.params.jobId),
+        routeId(request.params.partId),
+        parsed.data.unitPriceMinor,
+      ),
+    });
+  },
+);
+
+router.patch(
+  "/:jobId/change-requests/:changeRequestId",
+  requireAuth,
+  completionReviewEnabled,
+  requireRole(...managerRoles),
+  async (request, response) => {
+    const parsed = changeRequestPriceSchema.safeParse(request.body);
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+    response.status(200).json({
+      data: await priceJobChangeRequest(
+        request.auth!,
+        routeId(request.params.jobId),
+        routeId(request.params.changeRequestId),
+        parsed.data.estimatedPriceMinor,
       ),
     });
   },

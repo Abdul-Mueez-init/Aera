@@ -217,6 +217,15 @@ describe("technician price redaction and customer phone", () => {
     expectNoPrices(part.body);
     expect(part.body.data.name).toBe("Capacitor");
 
+    // A2: a technician-sent price is discarded, so the office prices the
+    // part afterwards. The price now exists in the database and the
+    // technician must still never see it.
+    const priced = await request(app)
+      .patch(`/api/v1/jobs/${jobId}/parts/${part.body.data.id as string}`)
+      .set(bearer(ownerA.token))
+      .send({ unitPriceMinor: PART_PRICE });
+    expect(priced.status).toBe(200);
+
     const res = await request(app)
       .get(`/api/v1/jobs/${jobId}`)
       .set(bearer(techA.token));
@@ -320,6 +329,14 @@ describe("technician price redaction and customer phone", () => {
     expectNoPrices(created.body);
     expect(created.body.data.reason).toBe("Extra duct work");
     changeRequestId = created.body.data.id as string;
+
+    // A2: the technician's estimate is discarded; the office prices the
+    // request afterwards and the technician still never sees it.
+    const priced = await request(app)
+      .patch(`/api/v1/jobs/${jobId}/change-requests/${changeRequestId}`)
+      .set(bearer(ownerA.token))
+      .send({ estimatedPriceMinor: CHANGE_PRICE });
+    expect(priced.status).toBe(200);
 
     const list = await request(app)
       .get(`/api/v1/jobs/${jobId}/change-requests`)
