@@ -60,7 +60,11 @@ class _PortalWorkspaceHomeScreenState
     );
   }
 
-  void _retry() => setState(() => _future = _load());
+  void _retry() {
+    setState(() {
+      _future = _load();
+    });
+  }
 
   @override
   Widget build(BuildContext context) => FutureBuilder<_WorkspaceData?>(
@@ -69,7 +73,19 @@ class _PortalWorkspaceHomeScreenState
       if (snapshot.connectionState == ConnectionState.waiting) {
         return const Scaffold(
           backgroundColor: AeraColors.canvas,
-          body: Center(child: CircularProgressIndicator()),
+          body: Center(
+            child: Padding(
+              padding: EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  CircularProgressIndicator(),
+                  SizedBox(height: 16),
+                  Text(portalLoadingMessage, textAlign: TextAlign.center),
+                ],
+              ),
+            ),
+          ),
         );
       }
       if (snapshot.hasError) {
@@ -187,6 +203,7 @@ class _WorkspaceRequestsList extends ConsumerWidget {
         Align(
           alignment: Alignment.centerRight,
           child: FilledButton.icon(
+            style: FilledButton.styleFrom(minimumSize: _minButtonSize),
             onPressed: () =>
                 RequestIntakeSheet.show(context, addresses: addresses),
             icon: const Icon(Icons.add),
@@ -195,26 +212,20 @@ class _WorkspaceRequestsList extends ConsumerWidget {
         ),
         const SizedBox(height: 12),
         if (items.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 56),
-            child: Center(child: Text('No requests yet')),
-          )
+          const _EmptyState(message: portalNoRequestsYet)
         else
           ...items.map((raw) {
             final item = raw as Map<String, dynamic>;
-            final status =
-                item['status']?.toString().replaceAll('_', ' ') ?? '';
+            final status = portalRequestStatusWords(
+              item['status']?.toString() ?? '',
+            );
             return Padding(
               padding: const EdgeInsets.only(bottom: 10),
               child: AeraCard(
                 child: ListTile(
                   contentPadding: EdgeInsets.zero,
                   title: Text(item['title']?.toString() ?? 'Service request'),
-                  subtitle: Text(status),
-                  trailing: AeraStatusChip(
-                    label: status,
-                    type: AeraStatusType.info,
-                  ),
+                  subtitle: _StatusLine(label: status),
                   onTap: item['id'] == null
                       ? null
                       : () => RequestThreadSheet.show(
@@ -239,7 +250,7 @@ class _ResourceList extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final items = data['items'] as List<dynamic>? ?? const [];
     if (items.isEmpty) {
-      return Center(child: Text('No $title yet'));
+      return _EmptyState(message: _emptyMessage);
     }
     return ListView.separated(
       padding: const EdgeInsets.all(16),
@@ -251,19 +262,18 @@ class _ResourceList extends ConsumerWidget {
             item['title'] ??
             item['invoiceNumber'] ??
             item['serviceType'] ??
-            '${title.substring(0, title.length - 1)} #${item['requestNumber'] ?? item['jobNumber'] ?? ''}';
-        final status = item['status']?.toString().replaceAll('_', ' ') ?? '';
-        final isEnRoute = title == 'Jobs' && status == 'EN ROUTE';
+            _fallbackHeading(item);
+        final rawStatus = item['status']?.toString() ?? '';
+        final isEnRoute = title == 'Jobs' && rawStatus == 'EN_ROUTE';
         return AeraCard(
           child: Column(
             children: [
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(heading.toString()),
-                subtitle: Text(status),
-                trailing: status.isEmpty
+                subtitle: rawStatus.isEmpty
                     ? null
-                    : AeraStatusChip(label: status, type: AeraStatusType.info),
+                    : _StatusLine(label: _statusWords(rawStatus)),
                 onTap: () => _showResource(context, ref, item),
               ),
               if (isEnRoute && item['id'] != null)
@@ -273,6 +283,37 @@ class _ResourceList extends ConsumerWidget {
         );
       },
     );
+  }
+
+  /// What this tab says when it has nothing to show.
+  String get _emptyMessage {
+    switch (title) {
+      case 'Quotes':
+        return portalNoQuotesYet;
+      case 'Jobs':
+        return portalNoJobsYet;
+      default:
+        return portalNoInvoicesYet;
+    }
+  }
+
+  /// The status in homeowner words, never the raw API value.
+  String _statusWords(String status) {
+    switch (title) {
+      case 'Quotes':
+        return portalQuoteStatusWords(status);
+      case 'Jobs':
+        return portalJobStatusWords(status);
+      default:
+        return portalInvoiceStatusWords(status);
+    }
+  }
+
+  /// Heading for an item that has no title, number or service type.
+  String _fallbackHeading(Map<String, dynamic> item) {
+    final singular = title.substring(0, title.length - 1);
+    final number = item['requestNumber'] ?? item['jobNumber'];
+    return number == null ? singular : '$singular #$number';
   }
 
   Future<void> _showResource(
@@ -326,6 +367,7 @@ class _ResourceList extends ConsumerWidget {
     final review = job['reviews'] as List<dynamic>? ?? const [];
     final findings = job['findings'] as List<dynamic>? ?? const [];
     final reviewState = job['reviewState']?.toString();
+    final appointmentStart = portalParseDate(job['scheduledStart']);
     await showModalBottomSheet<void>(
       context: context,
       showDragHandle: true,
@@ -397,11 +439,16 @@ class _ResourceList extends ConsumerWidget {
               ],
               if (job['scheduledStart'] != null) ...[
                 const SizedBox(height: 12),
-                Text('Appointment: ${job['scheduledStart']}'),
-                if (job['scheduledEnd'] != null)
-                  Text('Until ${job['scheduledEnd']}'),
+                Text(
+                  appointmentStart == null
+                      ? portalAppointmentUnknown
+                      : 'Appointment: ${portalAppointment(appointmentStart, portalParseDate(job['scheduledEnd']))}',
+                ),
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    minimumSize: _minButtonSize,
+                  ),
                   onPressed: () => _requestReschedule(context, ref, job),
                   icon: const Icon(Icons.event_repeat, size: 18),
                   label: const Text('Request different time'),
@@ -419,6 +466,7 @@ class _ResourceList extends ConsumerWidget {
               const SizedBox(height: 16),
               if (job['status'] == 'COMPLETED' && review.isEmpty)
                 FilledButton(
+                  style: FilledButton.styleFrom(minimumSize: _minButtonSize),
                   onPressed: () async {
                     final result = await _showReviewDialog(
                       context,
@@ -429,10 +477,10 @@ class _ResourceList extends ConsumerWidget {
                       Navigator.pop(context);
                     }
                   },
-                  child: const Text('Review service'),
+                  child: const Text('Leave a review'),
                 )
               else if (review.isNotEmpty)
-                Text('Review submitted: ${review.first['rating']}/5'),
+                Text(portalReviewSubmittedWords(review.first['rating'])),
             ],
           ),
         ),
@@ -462,10 +510,8 @@ class _ResourceList extends ConsumerWidget {
       SnackBar(
         content: Text(
           result is PortalSessionActive
-              ? 'Reschedule request sent'
-              : result is PortalFailure
-              ? result.message
-              : 'Could not send request',
+              ? portalRescheduleSent
+              : portalRescheduleSendFailed,
         ),
       ),
     );
@@ -501,16 +547,18 @@ class _ResourceList extends ConsumerWidget {
     final addAnother = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text('Window $index'),
+        title: Text('Preferred time $index'),
         content: Text(
-          '${_windowLabel(start)} – ${_windowLabel(end)}\n\nAdd another preferred time?',
+          '${portalAppointment(start, end)}\n\nAdd another preferred time?',
         ),
         actions: [
           TextButton(
+            style: TextButton.styleFrom(minimumSize: _minButtonSize),
             onPressed: () => Navigator.pop(dialogContext, false),
             child: const Text('Done'),
           ),
           FilledButton(
+            style: FilledButton.styleFrom(minimumSize: _minButtonSize),
             onPressed: () => Navigator.pop(dialogContext, true),
             child: const Text('Add another'),
           ),
@@ -518,12 +566,6 @@ class _ResourceList extends ConsumerWidget {
       ),
     );
     return (start: start, end: end, addAnother: addAnother ?? false);
-  }
-
-  String _windowLabel(DateTime value) {
-    final hh = value.hour.toString().padLeft(2, '0');
-    final mm = value.minute.toString().padLeft(2, '0');
-    return '${value.month}/${value.day} $hh:$mm';
   }
 
   Future<bool?> _showReviewDialog(
@@ -537,44 +579,61 @@ class _ResourceList extends ConsumerWidget {
       context: context,
       builder: (context) => StatefulBuilder(
         builder: (context, setState) => AlertDialog(
-          title: const Text('Review service'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DropdownButton<int>(
-                value: rating,
-                items: [1, 2, 3, 4, 5]
-                    .map(
-                      (value) => DropdownMenuItem(
-                        value: value,
-                        child: Text('$value / 5'),
-                      ),
-                    )
-                    .toList(),
-                onChanged: (value) => setState(() => rating = value ?? rating),
-              ),
-              TextField(
-                controller: comment,
-                maxLines: 3,
-                decoration: const InputDecoration(labelText: 'Comment'),
-              ),
-            ],
+          title: const Text('Leave a review'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<int>(
+                  initialValue: rating,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Your rating'),
+                  items: [1, 2, 3, 4, 5]
+                      .map(
+                        (value) => DropdownMenuItem(
+                          value: value,
+                          child: Text('$value out of 5'),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (value) =>
+                      setState(() => rating = value ?? rating),
+                ),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: comment,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    labelText: 'Tell us more (optional)',
+                  ),
+                ),
+              ],
+            ),
           ),
           actions: [
             TextButton(
+              style: TextButton.styleFrom(minimumSize: _minButtonSize),
               onPressed: () => Navigator.pop(context, false),
               child: const Text('Cancel'),
             ),
             FilledButton(
+              style: FilledButton.styleFrom(minimumSize: _minButtonSize),
               onPressed: () async {
                 final result = await ref
                     .read(portalRepositoryProvider)
                     .submitWorkspaceReview(jobId, rating, comment.text);
-                if (context.mounted) {
-                  Navigator.pop(context, result is PortalSessionActive);
+                if (!context.mounted) return;
+                final sent = result is PortalSessionActive;
+                if (!sent) {
+                  // The messenger lives above the dialog, so the fixed
+                  // sentence stays on screen after the dialog closes.
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text(portalReviewSendFailed)),
+                  );
                 }
+                Navigator.pop(context, sent);
               },
-              child: const Text('Submit'),
+              child: const Text('Send review'),
             ),
           ],
         ),
@@ -875,7 +934,11 @@ class _TrackingStatusState extends ConsumerState<_TrackingStatus> {
 
   void _refresh() {
     final future = ref.read(portalRepositoryProvider).tracking(widget.jobId);
-    if (mounted) setState(() => _future = future);
+    if (mounted) {
+      setState(() {
+        _future = future;
+      });
+    }
   }
 
   @override
@@ -889,38 +952,23 @@ class _TrackingStatusState extends ConsumerState<_TrackingStatus> {
     future: _future,
     builder: (context, snapshot) {
       final result = snapshot.data;
+      if (result == null && snapshot.connectionState != ConnectionState.done) {
+        return _line(portalTrackingLoading);
+      }
       if (result is! PortalSessionActive || result.workspace == null) {
-        return const Align(
-          alignment: Alignment.centerLeft,
-          child: Padding(
-            padding: EdgeInsets.only(bottom: 8),
-            child: Text('Live tracking is temporarily unavailable'),
-          ),
-        );
+        return _line(portalTrackingUnavailable);
       }
       final state = result.workspace!;
       if (state['stale'] == true) {
-        return const Align(
-          alignment: Alignment.centerLeft,
-          child: Padding(
-            padding: EdgeInsets.only(bottom: 8),
-            child: Text('Technician location is temporarily stale'),
-          ),
-        );
+        return _line(portalTrackingStale);
       }
-      final eta = state['etaMinutes'];
-      return Align(
-        alignment: Alignment.centerLeft,
-        child: Padding(
-          padding: const EdgeInsets.only(bottom: 8),
-          child: Text(
-            eta is num
-                ? 'Approximate arrival: $eta min'
-                : 'Technician is on the way',
-          ),
-        ),
-      );
+      return _line(portalArrivalWords(state['etaMinutes']));
     },
+  );
+
+  Widget _line(String text) => Align(
+    alignment: Alignment.centerLeft,
+    child: Padding(padding: const EdgeInsets.only(bottom: 8), child: Text(text)),
   );
 }
 
@@ -1377,14 +1425,56 @@ class _ErrorView extends StatelessWidget {
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: AeraColors.canvas,
     body: Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Text('Could not load your workspace.'),
-          const SizedBox(height: 12),
-          FilledButton(onPressed: onRetry, child: const Text('Retry')),
-        ],
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              portalLoadFailedTitle,
+              style: AeraTypography.h3,
+              textAlign: TextAlign.center,
+            ),
+            const SizedBox(height: 8),
+            const Text(portalLoadFailedBody, textAlign: TextAlign.center),
+            const SizedBox(height: 16),
+            FilledButton(
+              style: FilledButton.styleFrom(minimumSize: _minButtonSize),
+              onPressed: onRetry,
+              child: const Text('Try again'),
+            ),
+          ],
+        ),
       ),
+    ),
+  );
+}
+
+/// What an empty tab says, centred and wrapped so it fits a 360dp screen.
+class _EmptyState extends StatelessWidget {
+  const _EmptyState({required this.message});
+  final String message;
+
+  @override
+  Widget build(BuildContext context) => Center(
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 56),
+      child: Text(message, textAlign: TextAlign.center),
+    ),
+  );
+}
+
+/// A status shown once, under the item heading, in homeowner words.
+class _StatusLine extends StatelessWidget {
+  const _StatusLine({required this.label});
+  final String label;
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 6),
+    child: Align(
+      alignment: Alignment.centerLeft,
+      child: AeraStatusChip(label: label, type: AeraStatusType.info),
     ),
   );
 }

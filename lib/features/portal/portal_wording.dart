@@ -17,6 +17,30 @@ String portalMoney(int minor, String currency) {
 /// A calendar date such as `Jan 5, 2027`.
 String portalDate(DateTime value) => DateFormat.yMMMd().format(value);
 
+/// A clock time such as `9:00 AM`. Built by hand (not with `DateFormat`) so
+/// the text is the same on every device and locale.
+String portalTime(DateTime value) {
+  final hour = value.hour % 12 == 0 ? 12 : value.hour % 12;
+  final minute = value.minute.toString().padLeft(2, '0');
+  return '$hour:$minute ${value.hour < 12 ? 'AM' : 'PM'}';
+}
+
+/// An appointment window in plain words, e.g.
+/// `Jan 5, 2027, 9:00 AM to 11:00 AM`. A window that ends on another day
+/// names both days. An [end] that is missing or not after [start] is left out.
+String portalAppointment(DateTime start, DateTime? end) {
+  final from = '${portalDate(start)}, ${portalTime(start)}';
+  if (end == null || !end.isAfter(start)) return from;
+  final sameDay =
+      start.year == end.year &&
+      start.month == end.month &&
+      start.day == end.day;
+  final to = sameDay
+      ? portalTime(end)
+      : '${portalDate(end)}, ${portalTime(end)}';
+  return '$from to $to';
+}
+
 /// Shown under the spinner while the service details load.
 const portalLoadingMessage = 'Loading your service details…';
 
@@ -155,3 +179,115 @@ const portalDisputeSendFailed =
     "We couldn't send your report just now. Please try again in a moment.";
 const portalReceiptLoadFailed =
     "We couldn't load your receipt just now. Please try again in a moment.";
+
+/// Workspace lists: what each empty tab says.
+const portalNoRequestsYet =
+    'You have no requests yet. Tap "New request" to ask for service.';
+const portalNoQuotesYet =
+    'You have no quotes yet. When your service provider sends one, it will '
+    'appear here.';
+const portalNoJobsYet =
+    'You have no jobs yet. Once a visit is booked, it will appear here.';
+const portalNoInvoicesYet =
+    'You have no invoices yet. When your service provider sends one, it will '
+    'appear here.';
+
+/// Job page: appointment and the "different time" request.
+const portalAppointmentUnknown =
+    "We'll confirm your appointment time soon.";
+const portalRescheduleSent = 'Your request for a different time was sent.';
+const portalRescheduleSendFailed =
+    "We couldn't send your request just now. Please try again in a moment.";
+
+/// Live tracking on a job that is on the way.
+const portalTrackingLoading = "Checking your technician's location…";
+const portalTrackingUnavailable =
+    "We can't show your technician's location right now.";
+const portalTrackingStale =
+    "We're waiting for a fresh location from your technician.";
+
+/// Homeowner words for a job status. Same words as the job page.
+String portalJobStatusWords(String status) {
+  switch (status) {
+    case 'COMPLETED':
+      return 'Completed';
+    case 'CANCELLED':
+      return 'Cancelled';
+    case 'IN_PROGRESS':
+      return 'Work in progress';
+    case 'WAITING_PARTS':
+      return 'Waiting for parts';
+    case 'EN_ROUTE':
+      return 'Technician on the way';
+    case 'SCHEDULED':
+      return 'Scheduled';
+    case 'QUOTING':
+      return 'Preparing your quote';
+    case 'NEW':
+    default:
+      return 'Not scheduled yet';
+  }
+}
+
+/// Homeowner words for a quote status. Same words as the job page.
+String portalQuoteStatusWords(String status) {
+  switch (status) {
+    case 'SENT':
+      return 'Needs your answer';
+    case 'APPROVED':
+      return 'Approved';
+    case 'DECLINED':
+      return 'Declined';
+    case 'EXPIRED':
+      return 'Expired';
+    default:
+      return 'Closed';
+  }
+}
+
+/// Homeowner words for a service request status.
+String portalRequestStatusWords(String status) {
+  switch (status) {
+    case 'NEEDS_INFO':
+      return 'More info needed';
+    case 'QUOTING':
+      return 'Preparing your quote';
+    case 'QUOTED':
+      return 'Quote ready';
+    case 'ACCEPTED':
+      return 'Quote approved';
+    case 'DECLINED':
+      return 'Declined';
+    case 'EXPIRED':
+      return 'Expired';
+    case 'CANCELLED':
+      return 'Cancelled';
+    case 'CLOSED':
+      return 'Closed';
+    case 'SUBMITTED':
+    default:
+      return 'Received';
+  }
+}
+
+/// When the technician should arrive. [eta] is the minutes the API sent;
+/// anything that is not a number of minutes falls back to a plain sentence.
+String portalArrivalWords(Object? eta) {
+  if (eta is! num || eta.isNaN || eta.isInfinite || eta < 0) {
+    return 'Your technician is on the way.';
+  }
+  final minutes = eta.round();
+  if (minutes == 0) return 'Your technician is almost there.';
+  if (minutes == 1) return 'Your technician should arrive in about 1 minute.';
+  return 'Your technician should arrive in about $minutes minutes.';
+}
+
+/// The line shown once a review has been sent. [rating] is what the API
+/// stored; an unreadable rating still gets a plain thank-you.
+String portalReviewSubmittedWords(Object? rating) {
+  final stars = int.tryParse(rating?.toString() ?? '');
+  if (stars == null || stars < 1 || stars > 5) {
+    return 'Thanks — your review was sent.';
+  }
+  return 'Thanks — you rated this service $stars out of 5.';
+}

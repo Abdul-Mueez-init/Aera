@@ -78,12 +78,106 @@ void main() {
         portalDisputeSent,
         portalDisputeSendFailed,
         portalReceiptLoadFailed,
+        portalReviewSendFailed,
+        portalNoRequestsYet,
+        portalNoQuotesYet,
+        portalNoJobsYet,
+        portalNoInvoicesYet,
+        portalAppointmentUnknown,
+        portalRescheduleSent,
+        portalRescheduleSendFailed,
+        portalTrackingUnavailable,
+        portalTrackingStale,
       ];
       for (final sentence in sentences) {
         expect(sentence.endsWith('.'), isTrue, reason: sentence);
         expect(RegExp('[A-Z]{2,}').hasMatch(sentence), isFalse, reason: sentence);
         expect(sentence.contains('_'), isFalse, reason: sentence);
       }
+    });
+
+    test('times use a 12-hour clock with AM and PM', () {
+      expect(portalTime(DateTime(2027, 1, 5, 0, 0)), '12:00 AM');
+      expect(portalTime(DateTime(2027, 1, 5, 9, 5)), '9:05 AM');
+      expect(portalTime(DateTime(2027, 1, 5, 12, 0)), '12:00 PM');
+      expect(portalTime(DateTime(2027, 1, 5, 23, 59)), '11:59 PM');
+    });
+
+    test('an appointment reads as a date and a plain time window', () {
+      final start = DateTime(2027, 1, 5, 9, 0);
+      expect(
+        portalAppointment(start, DateTime(2027, 1, 5, 11, 0)),
+        'Jan 5, 2027, 9:00 AM to 11:00 AM',
+      );
+      expect(
+        portalAppointment(
+          DateTime(2027, 1, 5, 22, 0),
+          DateTime(2027, 1, 6, 1, 30),
+        ),
+        'Jan 5, 2027, 10:00 PM to Jan 6, 2027, 1:30 AM',
+      );
+      expect(portalAppointment(start, null), 'Jan 5, 2027, 9:00 AM');
+      expect(portalAppointment(start, start), 'Jan 5, 2027, 9:00 AM');
+      expect(
+        portalAppointment(start, DateTime(2027, 1, 5, 8, 0)),
+        'Jan 5, 2027, 9:00 AM',
+      );
+    });
+
+    test('job, quote and request statuses use homeowner words', () {
+      expect(portalJobStatusWords('EN_ROUTE'), 'Technician on the way');
+      expect(portalJobStatusWords('WAITING_PARTS'), 'Waiting for parts');
+      expect(portalJobStatusWords('IN_PROGRESS'), 'Work in progress');
+      expect(portalJobStatusWords('SCHEDULED'), 'Scheduled');
+      expect(portalJobStatusWords('QUOTING'), 'Preparing your quote');
+      expect(portalJobStatusWords('COMPLETED'), 'Completed');
+      expect(portalJobStatusWords('CANCELLED'), 'Cancelled');
+      expect(portalJobStatusWords('NEW'), 'Not scheduled yet');
+      expect(portalJobStatusWords('SOMETHING_NEW'), 'Not scheduled yet');
+      expect(portalQuoteStatusWords('SENT'), 'Needs your answer');
+      expect(portalQuoteStatusWords('APPROVED'), 'Approved');
+      expect(portalQuoteStatusWords('DECLINED'), 'Declined');
+      expect(portalQuoteStatusWords('EXPIRED'), 'Expired');
+      expect(portalQuoteStatusWords('SOMETHING_NEW'), 'Closed');
+      expect(portalRequestStatusWords('SUBMITTED'), 'Received');
+      expect(portalRequestStatusWords('NEEDS_INFO'), 'More info needed');
+      expect(portalRequestStatusWords('QUOTING'), 'Preparing your quote');
+      expect(portalRequestStatusWords('QUOTED'), 'Quote ready');
+      expect(portalRequestStatusWords('ACCEPTED'), 'Quote approved');
+      expect(portalRequestStatusWords('DECLINED'), 'Declined');
+      expect(portalRequestStatusWords('EXPIRED'), 'Expired');
+      expect(portalRequestStatusWords('CANCELLED'), 'Cancelled');
+      expect(portalRequestStatusWords('CLOSED'), 'Closed');
+      expect(portalRequestStatusWords('SOMETHING_NEW'), 'Received');
+      expect(portalRequestStatusWords(''), 'Received');
+    });
+
+    test('arrival and review wording never show raw numbers or codes', () {
+      const in12 = 'Your technician should arrive in about 12 minutes.';
+      const onTheWay = 'Your technician is on the way.';
+      expect(portalArrivalWords(12), in12);
+      expect(portalArrivalWords(11.6), in12);
+      expect(
+        portalArrivalWords(1),
+        'Your technician should arrive in about 1 minute.',
+      );
+      expect(portalArrivalWords(0), 'Your technician is almost there.');
+      expect(portalArrivalWords(null), onTheWay);
+      expect(portalArrivalWords('soon'), onTheWay);
+      expect(portalArrivalWords(-5), onTheWay);
+      expect(portalArrivalWords(double.nan), onTheWay);
+
+      const thanks = 'Thanks — your review was sent.';
+      expect(
+        portalReviewSubmittedWords(4),
+        'Thanks — you rated this service 4 out of 5.',
+      );
+      expect(
+        portalReviewSubmittedWords('5'),
+        'Thanks — you rated this service 5 out of 5.',
+      );
+      expect(portalReviewSubmittedWords(null), thanks);
+      expect(portalReviewSubmittedWords(9), thanks);
     });
   });
 }
