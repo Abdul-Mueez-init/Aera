@@ -12,11 +12,9 @@ import '../../core/widgets/aera_button.dart';
 import '../../core/widgets/aera_card.dart';
 import '../../core/widgets/aera_status_chip.dart';
 import 'data/portal_repository.dart';
+import 'portal_wording.dart';
 import 'providers/portal_provider.dart';
 import 'widgets/portal_handshake_card.dart';
-
-String _formatMoney(int minor, String currency) =>
-    '$currency ${(minor / 100).toStringAsFixed(2)}';
 
 (AeraStatusType, String) _jobStatusPresentation(String status) {
   switch (status) {
@@ -25,18 +23,18 @@ String _formatMoney(int minor, String currency) =>
     case 'CANCELLED':
       return (AeraStatusType.danger, 'Cancelled');
     case 'IN_PROGRESS':
-      return (AeraStatusType.inProgress, 'In Progress');
+      return (AeraStatusType.inProgress, 'Work in progress');
     case 'WAITING_PARTS':
-      return (AeraStatusType.warning, 'Waiting on Parts');
+      return (AeraStatusType.warning, 'Waiting for parts');
     case 'EN_ROUTE':
-      return (AeraStatusType.inProgress, 'En Route');
+      return (AeraStatusType.inProgress, 'Technician on the way');
     case 'SCHEDULED':
       return (AeraStatusType.scheduled, 'Scheduled');
     case 'QUOTING':
-      return (AeraStatusType.info, 'Awaiting Estimate');
+      return (AeraStatusType.info, 'Preparing your quote');
     case 'NEW':
     default:
-      return (AeraStatusType.neutral, 'Not Yet Scheduled');
+      return (AeraStatusType.neutral, 'Not scheduled yet');
   }
 }
 
@@ -45,14 +43,73 @@ String _formatMoney(int minor, String currency) =>
     case 'PAID':
       return (AeraStatusType.completed, 'Paid');
     case 'PARTIALLY_PAID':
-      return (AeraStatusType.warning, 'Partial');
+      return (AeraStatusType.warning, 'Partly paid');
     case 'OVERDUE':
       return (AeraStatusType.danger, 'Overdue');
     case 'VOID':
-      return (AeraStatusType.neutral, 'Void');
+      return (AeraStatusType.neutral, 'Cancelled');
     case 'ISSUED':
     default:
-      return (AeraStatusType.warning, 'Due');
+      return (AeraStatusType.warning, 'Payment due');
+  }
+}
+
+(AeraStatusType, String) _quoteStatusPresentation(String status) {
+  switch (status) {
+    case 'SENT':
+      return (AeraStatusType.warning, 'Needs your answer');
+    case 'APPROVED':
+      return (AeraStatusType.completed, 'Approved');
+    case 'DECLINED':
+      return (AeraStatusType.danger, 'Declined');
+    case 'EXPIRED':
+      return (AeraStatusType.neutral, 'Expired');
+    default:
+      return (AeraStatusType.neutral, 'Closed');
+  }
+}
+
+/// One plain sentence telling the homeowner what happens next, or null
+/// when there is nothing useful to add. Display only — derived from the
+/// job status the snapshot already carries.
+String? _nextStepText(
+  PortalSnapshot snapshot, {
+  required bool hasPendingQuote,
+}) {
+  final job = snapshot.job;
+  final company = snapshot.company.name.isEmpty
+      ? 'your service provider'
+      : snapshot.company.name;
+  switch (job.status) {
+    case 'NEW':
+      return "Your visit isn't scheduled yet. The date and time will appear "
+          'here once it is.';
+    case 'QUOTING':
+      return hasPendingQuote
+          ? 'Your quote is ready below. Please approve or decline it.'
+          : 'Your quote is being prepared. It will appear here as soon as it '
+                'is ready.';
+    case 'SCHEDULED':
+      return job.scheduledStart == null
+          ? null
+          : 'Your technician will arrive during the appointment time above.';
+    case 'EN_ROUTE':
+      return job.handshake != null
+          ? 'Your technician is on the way. Have your code below ready to '
+                'give them when they arrive.'
+          : 'Your technician is on the way.';
+    case 'IN_PROGRESS':
+      return 'Your technician is working on your service now.';
+    case 'WAITING_PARTS':
+      return 'The work is paused until the parts arrive. Contact $company if '
+          'you have questions.';
+    case 'COMPLETED':
+      return 'The work is finished. Thank you for choosing $company.';
+    case 'CANCELLED':
+      return 'This visit was cancelled. Contact $company if you have '
+          'questions.';
+    default:
+      return null;
   }
 }
 
@@ -117,32 +174,66 @@ class _CustomerHomeScreenState extends ConsumerState<CustomerHomeScreen> {
       backgroundColor: AeraColors.canvas,
       appBar: AeraAppBar(
         showBrand: true,
-        subtitle: 'Service Portal',
+        subtitle: 'Your service details',
         title: portalAsync.maybeWhen(
           data: (snapshot) => snapshot.company.name,
-          orElse: () => 'My Service',
+          orElse: () => 'Your service',
         ),
         showBack: false,
       ),
       body: SafeArea(
         child: portalAsync.when(
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (error, _) => Center(
+          loading: () => Center(
             child: Padding(
               padding: const EdgeInsets.all(24),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  const CircularProgressIndicator(),
+                  const SizedBox(height: 16),
                   Text(
-                    error.toString(),
+                    portalLoadingMessage,
                     textAlign: TextAlign.center,
                     style: AeraTypography.body.copyWith(
                       color: AeraColors.inkSoft,
                     ),
                   ),
-                  const SizedBox(height: 12),
+                ],
+              ),
+            ),
+          ),
+          // The error value is the server's own wording; the customer only
+          // ever sees the plain sentence below.
+          error: (_, _) => Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(24),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.wifi_off_outlined,
+                    size: 40,
+                    color: AeraColors.warning,
+                  ),
+                  const SizedBox(height: 16),
+                  Text(
+                    portalLoadFailedTitle,
+                    textAlign: TextAlign.center,
+                    style: AeraTypography.h3.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    portalLoadFailedBody,
+                    textAlign: TextAlign.center,
+                    style: AeraTypography.body.copyWith(
+                      color: AeraColors.inkSoft,
+                    ),
+                  ),
+                  const SizedBox(height: 20),
                   AeraButton(
-                    text: 'Retry',
+                    text: 'Try again',
                     isFullWidth: false,
                     onPressed: () => ref
                         .read(portalSessionControllerProvider.notifier)
@@ -182,7 +273,10 @@ class _PortalHomeBody extends ConsumerWidget {
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
       children: [
-        _StatusCard(snapshot: snapshot),
+        _StatusCard(
+          snapshot: snapshot,
+          hasPendingQuote: pendingQuotes.isNotEmpty,
+        ),
         if (job.handshake != null) ...[
           const SizedBox(height: 16),
           PortalHandshakeCard(handshake: job.handshake!),
@@ -201,7 +295,7 @@ class _PortalHomeBody extends ConsumerWidget {
         ],
         for (final invoice in snapshot.invoices) ...[
           const SizedBox(height: 16),
-          _InvoiceCard(invoice: invoice),
+          _InvoiceCard(invoice: invoice, companyName: snapshot.company.name),
         ],
         if (job.status == 'COMPLETED') ...[
           const SizedBox(height: 16),
@@ -214,15 +308,17 @@ class _PortalHomeBody extends ConsumerWidget {
 }
 
 class _StatusCard extends StatelessWidget {
-  const _StatusCard({required this.snapshot});
+  const _StatusCard({required this.snapshot, required this.hasPendingQuote});
 
   final PortalSnapshot snapshot;
+  final bool hasPendingQuote;
 
   @override
   Widget build(BuildContext context) {
     final job = snapshot.job;
     final (statusType, statusLabel) = _jobStatusPresentation(job.status);
     final schedule = _scheduleText(job);
+    final nextStep = _nextStepText(snapshot, hasPendingQuote: hasPendingQuote);
     return AeraCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -256,16 +352,23 @@ class _StatusCard extends StatelessWidget {
             const SizedBox(height: 8),
             Text(job.problemDescription, style: AeraTypography.body),
           ],
+          if (nextStep != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              nextStep,
+              style: AeraTypography.bodySm.copyWith(color: AeraColors.inkSoft),
+            ),
+          ],
           if (schedule != null) ...[
             const SizedBox(height: 10),
-            _iconRow(Icons.event_outlined, schedule),
+            _iconRow(Icons.event_outlined, 'Appointment: $schedule'),
           ],
           if (job.address != null)
             _iconRow(Icons.location_on_outlined, job.address!.formatted),
           if (job.completedAt != null)
             _iconRow(
               Icons.check_circle_outline,
-              'Completed ${DateFormat.yMMMd().format(job.completedAt!)}',
+              'Completed ${portalDate(job.completedAt!)}',
             ),
         ],
       ),
@@ -377,12 +480,16 @@ class _QuoteCardState extends ConsumerState<_QuoteCard> {
         messenger.showSnackBar(
           SnackBar(
             content: Text(
-              action == 'APPROVED' ? 'Quote approved' : 'Quote declined',
+              action == 'APPROVED'
+                  ? 'Thanks — you approved this quote.'
+                  : 'You declined this quote.',
             ),
           ),
         );
-      case PortalFailure(:final message):
-        messenger.showSnackBar(SnackBar(content: Text(message)));
+      case PortalFailure():
+        messenger.showSnackBar(
+          const SnackBar(content: Text(portalQuoteSaveFailed)),
+        );
       case PortalClosed():
       case PortalInvalid():
         break; // the home screen routes to /p/closed via the provider
@@ -392,6 +499,7 @@ class _QuoteCardState extends ConsumerState<_QuoteCard> {
   @override
   Widget build(BuildContext context) {
     final quote = widget.quote;
+    final (statusType, statusLabel) = _quoteStatusPresentation(quote.status);
     return AeraCard(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -399,21 +507,18 @@ class _QuoteCardState extends ConsumerState<_QuoteCard> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'QUOTE',
-                style: AeraTypography.labelUpper.copyWith(
-                  color: AeraColors.inkSoft,
+              Expanded(
+                child: Text(
+                  'YOUR QUOTE',
+                  style: AeraTypography.labelUpper.copyWith(
+                    color: AeraColors.inkSoft,
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               AeraStatusChip(
-                label: quote.status == 'SENT'
-                    ? 'Awaiting your response'
-                    : quote.status,
-                type: quote.status == 'APPROVED'
-                    ? AeraStatusType.completed
-                    : quote.status == 'DECLINED'
-                    ? AeraStatusType.danger
-                    : AeraStatusType.warning,
+                label: statusLabel,
+                type: statusType,
                 showDot: true,
               ),
             ],
@@ -426,8 +531,9 @@ class _QuoteCardState extends ConsumerState<_QuoteCard> {
                 Expanded(
                   child: Text(item.description, style: AeraTypography.bodySm),
                 ),
+                const SizedBox(width: 12),
                 Text(
-                  _formatMoney(item.totalMinor, quote.currency),
+                  portalMoney(item.totalMinor, quote.currency),
                   style: AeraTypography.bodySm.copyWith(
                     fontWeight: FontWeight.w600,
                   ),
@@ -447,41 +553,46 @@ class _QuoteCardState extends ConsumerState<_QuoteCard> {
                 ),
               ),
               Text(
-                _formatMoney(quote.totalMinor, quote.currency),
+                portalMoney(quote.totalMinor, quote.currency),
                 style: AeraTypography.body.copyWith(
                   fontWeight: FontWeight.w700,
                 ),
               ),
             ],
           ),
-          if (quote.expiresAt != null) ...[
+          if (quote.expiresAt != null && quote.status == 'SENT') ...[
             const SizedBox(height: 6),
             Text(
-              'Valid until ${DateFormat.yMMMd().format(quote.expiresAt!)}',
+              'Valid until ${portalDate(quote.expiresAt!)}',
+              style: AeraTypography.label.copyWith(color: AeraColors.inkSoft),
+            ),
+          ] else if (quote.expiresAt != null &&
+              quote.status == 'EXPIRED') ...[
+            const SizedBox(height: 6),
+            Text(
+              'This quote expired on ${portalDate(quote.expiresAt!)}.',
               style: AeraTypography.label.copyWith(color: AeraColors.inkSoft),
             ),
           ],
           if (widget.actionable) ...[
             const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  child: AeraButton(
-                    text: 'Decline',
-                    variant: AeraButtonVariant.outline,
-                    isLoading: _busy,
-                    onPressed: _busy ? null : () => _respond('DECLINED'),
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: AeraButton(
-                    text: 'Approve',
-                    isLoading: _busy,
-                    onPressed: _busy ? null : () => _respond('APPROVED'),
-                  ),
-                ),
-              ],
+            Text(
+              'Approve this quote to give the go-ahead for the work, or '
+              "decline it if you don't want to go ahead.",
+              style: AeraTypography.bodySm.copyWith(color: AeraColors.inkSoft),
+            ),
+            const SizedBox(height: 12),
+            AeraButton(
+              text: 'Approve quote',
+              isLoading: _busy,
+              onPressed: _busy ? null : () => _respond('APPROVED'),
+            ),
+            const SizedBox(height: 8),
+            AeraButton(
+              text: 'Decline quote',
+              variant: AeraButtonVariant.outline,
+              isLoading: _busy,
+              onPressed: _busy ? null : () => _respond('DECLINED'),
             ),
           ],
         ],
@@ -491,9 +602,14 @@ class _QuoteCardState extends ConsumerState<_QuoteCard> {
 }
 
 class _InvoiceCard extends StatelessWidget {
-  const _InvoiceCard({required this.invoice});
+  const _InvoiceCard({required this.invoice, required this.companyName});
 
   final PortalInvoice invoice;
+  final String companyName;
+
+  bool get _unpaid =>
+      invoice.balanceDueMinor > 0 &&
+      const {'ISSUED', 'PARTIALLY_PAID', 'OVERDUE'}.contains(invoice.status);
 
   @override
   Widget build(BuildContext context) {
@@ -507,12 +623,15 @@ class _InvoiceCard extends StatelessWidget {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Text(
-                'INVOICE #${invoice.invoiceNumber}',
-                style: AeraTypography.labelUpper.copyWith(
-                  color: AeraColors.inkSoft,
+              Expanded(
+                child: Text(
+                  'INVOICE #${invoice.invoiceNumber}',
+                  style: AeraTypography.labelUpper.copyWith(
+                    color: AeraColors.inkSoft,
+                  ),
                 ),
               ),
+              const SizedBox(width: 8),
               AeraStatusChip(
                 label: statusLabel,
                 type: statusType,
@@ -522,12 +641,34 @@ class _InvoiceCard extends StatelessWidget {
           ),
           const SizedBox(height: 10),
           _amountRow('Total', invoice.totalMinor, bold: true),
-          _amountRow('Paid', invoice.amountPaidMinor),
-          _amountRow('Balance due', invoice.balanceDueMinor, bold: true),
-          if (invoice.dueAt != null) ...[
+          _amountRow('Paid so far', invoice.amountPaidMinor),
+          _amountRow('Amount due', invoice.balanceDueMinor, bold: true),
+          if (_unpaid && invoice.dueAt != null) ...[
             const SizedBox(height: 6),
             Text(
-              'Due ${DateFormat.yMMMd().format(invoice.dueAt!)}',
+              invoice.status == 'OVERDUE'
+                  ? 'This invoice was due on ${portalDate(invoice.dueAt!)}.'
+                  : 'Due by ${portalDate(invoice.dueAt!)}.',
+              style: AeraTypography.label.copyWith(color: AeraColors.inkSoft),
+            ),
+          ],
+          if (invoice.status == 'PAID') ...[
+            const SizedBox(height: 6),
+            Text(
+              'Paid in full. Thank you!',
+              style: AeraTypography.label.copyWith(color: AeraColors.inkSoft),
+            ),
+          ] else if (invoice.status == 'VOID') ...[
+            const SizedBox(height: 6),
+            Text(
+              'This invoice was cancelled.',
+              style: AeraTypography.label.copyWith(color: AeraColors.inkSoft),
+            ),
+          ] else if (_unpaid) ...[
+            const SizedBox(height: 6),
+            Text(
+              'To pay, please contact '
+              '${companyName.isEmpty ? 'your service provider' : companyName}.',
               style: AeraTypography.label.copyWith(color: AeraColors.inkSoft),
             ),
           ],
@@ -545,8 +686,9 @@ class _InvoiceCard extends StatelessWidget {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(label, style: style),
-          Text(_formatMoney(minor, invoice.currency), style: style),
+          Expanded(child: Text(label, style: style)),
+          const SizedBox(width: 12),
+          Text(portalMoney(minor, invoice.currency), style: style),
         ],
       ),
     );
@@ -584,10 +726,14 @@ class _ReviewSectionState extends ConsumerState<_ReviewSection> {
     switch (result) {
       case PortalSessionActive():
         messenger.showSnackBar(
-          const SnackBar(content: Text('Thanks for your review')),
+          const SnackBar(
+            content: Text('Thank you! Your review has been sent.'),
+          ),
         );
-      case PortalFailure(:final message):
-        messenger.showSnackBar(SnackBar(content: Text(message)));
+      case PortalFailure():
+        messenger.showSnackBar(
+          const SnackBar(content: Text(portalReviewSendFailed)),
+        );
         // E.g. REVIEW_ALREADY_SUBMITTED — reload so the stored review shows.
         ref.read(portalSessionControllerProvider.notifier).refresh();
       case PortalClosed():
@@ -609,6 +755,11 @@ class _ReviewSectionState extends ConsumerState<_ReviewSection> {
               style: AeraTypography.labelUpper.copyWith(
                 color: AeraColors.inkSoft,
               ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Thank you for your feedback.',
+              style: AeraTypography.bodySm.copyWith(color: AeraColors.inkSoft),
             ),
             const SizedBox(height: 8),
             Row(
@@ -640,12 +791,19 @@ class _ReviewSectionState extends ConsumerState<_ReviewSection> {
               color: AeraColors.inkSoft,
             ),
           ),
+          const SizedBox(height: 4),
+          Text(
+            'Tap a star to rate your visit, then send your review.',
+            style: AeraTypography.bodySm.copyWith(color: AeraColors.inkSoft),
+          ),
           const SizedBox(height: 8),
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: List.generate(5, (i) {
               final starValue = i + 1;
               return IconButton(
+                tooltip: starValue == 1 ? '1 star' : '$starValue stars',
+                style: IconButton.styleFrom(minimumSize: const Size(48, 48)),
                 onPressed: _submitting
                     ? null
                     : () => setState(() => _rating = starValue),
@@ -663,13 +821,13 @@ class _ReviewSectionState extends ConsumerState<_ReviewSection> {
             maxLines: 3,
             maxLength: 2000,
             decoration: const InputDecoration(
-              hintText: 'Optional comment',
+              hintText: 'Add a comment (optional)',
               border: OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: 12),
           AeraButton(
-            text: _submitting ? 'Submitting...' : 'Submit Review',
+            text: _submitting ? 'Sending…' : 'Send my review',
             isLoading: _submitting,
             onPressed: _submitting ? null : _submit,
           ),
