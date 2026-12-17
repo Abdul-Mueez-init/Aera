@@ -12,8 +12,13 @@ import '../../core/widgets/aera_status_chip.dart';
 import 'booking_proposals.dart';
 import 'customer_home_screen.dart';
 import 'data/portal_repository.dart';
+import 'portal_wording.dart';
 import 'providers/portal_provider.dart';
 import 'request_intake.dart';
+
+/// Smallest size for every button in the quote, invoice and receipt sheets,
+/// so each stays easy to hit one-handed (48dp tall).
+const _minButtonSize = Size(64, 48);
 
 class PortalWorkspaceHomeScreen extends ConsumerStatefulWidget {
   const PortalWorkspaceHomeScreen({super.key});
@@ -601,22 +606,82 @@ class _ResourceList extends ConsumerWidget {
           autofocus: true,
           maxLines: 3,
           decoration: const InputDecoration(
-            hintText: 'Your question about this quote…',
+            hintText: 'Type your question about this quote…',
           ),
         ),
         actions: [
           TextButton(
+            style: TextButton.styleFrom(minimumSize: _minButtonSize),
             onPressed: () => Navigator.of(dialogContext).pop(),
             child: const Text('Cancel'),
           ),
           FilledButton(
+            style: FilledButton.styleFrom(minimumSize: _minButtonSize),
             onPressed: () {
               final value = controller.text.trim();
               if (value.isEmpty) return;
               Navigator.of(dialogContext).pop(value);
             },
-            child: const Text('Send'),
+            child: const Text('Send question'),
           ),
+        ],
+      ),
+    );
+  }
+
+  /// Asks the homeowner to confirm approving or declining a quote. Returns
+  /// true only when they tap the confirm button.
+  Future<bool> _confirmQuoteAnswer(
+    BuildContext context, {
+    required String title,
+    required String body,
+    required String confirmLabel,
+  }) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(
+            style: TextButton.styleFrom(minimumSize: _minButtonSize),
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Go back'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(minimumSize: _minButtonSize),
+            onPressed: () => Navigator.pop(dialogContext, true),
+            child: Text(confirmLabel),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
+
+  /// One quote line: what it is (with a quantity when it is not 1) and,
+  /// when the server sent one, what it costs.
+  Widget _quoteLineRow(Map<String, dynamic> line, String currency) {
+    final description = line['description']?.toString().trim() ?? '';
+    final quantity = portalQuantity(line['quantity']);
+    final name = description.isEmpty ? 'Item' : description;
+    final label = quantity == '1' ? name : '$name × $quantity';
+    final hasAmount = line['totalMinor'] != null;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: Text(label, style: AeraTypography.bodySm)),
+          if (hasAmount) ...[
+            const SizedBox(width: 12),
+            Text(
+              portalMoney(portalMinorAmount(line['totalMinor']), currency),
+              style: AeraTypography.bodySm.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
         ],
       ),
     );
@@ -629,101 +694,106 @@ class _ResourceList extends ConsumerWidget {
   ) async {
     final quoteId = item['id']?.toString();
     if (quoteId == null || quoteId.isEmpty) return;
+    final currency = item['currency']?.toString() ?? '';
+    final total = portalMoney(portalMinorAmount(item['totalMinor']), currency);
+    final expiresAt = portalParseDate(item['expiresAt']);
+    final lineItems = (item['items'] as List<dynamic>?) ?? const [];
+    final assumptions = item['assumptions']?.toString() ?? '';
+    final exclusions = item['exclusions']?.toString() ?? '';
     final action = await showModalBottomSheet<String>(
       context: context,
       showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: Padding(
+      isScrollControlled: true,
+      builder: (sheetContext) => SafeArea(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(24),
           child: Column(
-            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text('Quote', style: AeraTypography.h2),
-              const SizedBox(height: 8),
-              Text(
-                '${item['currency'] ?? 'USD'} '
-                '${((int.tryParse(item['totalMinor']?.toString() ?? '') ?? 0) / 100).toStringAsFixed(2)}',
-              ),
-              if (item['expiresAt'] != null) ...[
+              Text('Your quote', style: AeraTypography.h2),
+              const SizedBox(height: 12),
+              if (lineItems.isNotEmpty) ...[
+                Text("WHAT'S INCLUDED", style: AeraTypography.labelUpper),
                 const SizedBox(height: 6),
-                Text('Expires ${item['expiresAt']}'),
+                for (final raw in lineItems)
+                  _quoteLineRow(raw as Map<String, dynamic>, currency),
+                const Divider(height: 20),
               ],
-              if ((item['assumptions']?.toString() ?? '').isNotEmpty) ...[
-                const SizedBox(height: 14),
-                Text('Assumptions', style: AeraTypography.labelUpper),
-                const SizedBox(height: 4),
-                Text(item['assumptions'].toString()),
-              ],
-              if ((item['exclusions']?.toString() ?? '').isNotEmpty) ...[
-                const SizedBox(height: 14),
-                Text('Exclusions', style: AeraTypography.labelUpper),
-                const SizedBox(height: 4),
-                Text(item['exclusions'].toString()),
-              ],
-              if ((item['items'] as List<dynamic>?)?.isNotEmpty ?? false) ...[
-                const SizedBox(height: 14),
-                Text('Line items', style: AeraTypography.labelUpper),
-                const SizedBox(height: 4),
-                ...((item['items'] as List<dynamic>).map(
-                  (raw) => Text(
-                    '${(raw as Map<String, dynamic>)['description'] ?? 'Item'}'
-                    ' x${raw['quantity'] ?? 0}',
-                  ),
-                )),
-              ],
-              const SizedBox(height: 18),
-              FilledButton.icon(
-                onPressed: () async {
-                  final confirmed = await showDialog<bool>(
-                    context: context,
-                    builder: (context) => AlertDialog(
-                      title: const Text('Accept quote?'),
-                      content: const Text(
-                        'Accepting this quote authorizes the service to proceed.',
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Total',
+                      style: AeraTypography.body.copyWith(
+                        fontWeight: FontWeight.w700,
                       ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(context, false),
-                          child: const Text('Cancel'),
-                        ),
-                        FilledButton(
-                          onPressed: () => Navigator.pop(context, true),
-                          child: const Text('Accept'),
-                        ),
-                      ],
                     ),
+                  ),
+                  const SizedBox(width: 12),
+                  Text(
+                    total,
+                    style: AeraTypography.body.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+              ),
+              if (expiresAt != null) ...[
+                const SizedBox(height: 6),
+                Text(
+                  item['status'] == 'EXPIRED'
+                      ? 'This quote expired on ${portalDate(expiresAt)}.'
+                      : 'Valid until ${portalDate(expiresAt)}',
+                  style: AeraTypography.label.copyWith(
+                    color: AeraColors.inkSoft,
+                  ),
+                ),
+              ],
+              if (assumptions.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Text('WHAT THIS QUOTE ASSUMES', style: AeraTypography.labelUpper),
+                const SizedBox(height: 4),
+                Text(assumptions),
+              ],
+              if (exclusions.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Text('WHAT IS NOT INCLUDED', style: AeraTypography.labelUpper),
+                const SizedBox(height: 4),
+                Text(exclusions),
+              ],
+              const SizedBox(height: 20),
+              FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: _minButtonSize),
+                onPressed: () async {
+                  final confirmed = await _confirmQuoteAnswer(
+                    sheetContext,
+                    title: 'Approve this quote?',
+                    body:
+                        'Approving gives your service provider the go-ahead '
+                        'to do the work.',
+                    confirmLabel: 'Yes, approve quote',
                   );
-                  if (confirmed == true && context.mounted) {
-                    Navigator.pop(context, 'APPROVED');
+                  if (confirmed && sheetContext.mounted) {
+                    Navigator.pop(sheetContext, 'APPROVED');
                   }
                 },
                 icon: const Icon(Icons.check),
-                label: const Text('Accept quote'),
+                label: const Text('Approve quote'),
               ),
+              const SizedBox(height: 8),
               OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(minimumSize: _minButtonSize),
                 onPressed: () async {
-                  final confirmed = await showDialog<bool>(
-                    context: context,
-                    builder: (context) => AlertDialog(
-                      title: const Text('Decline quote?'),
-                      content: const Text(
-                        'You can ask the service provider for a revised quote.',
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(context, false),
-                          child: const Text('Cancel'),
-                        ),
-                        FilledButton(
-                          onPressed: () => Navigator.pop(context, true),
-                          child: const Text('Decline'),
-                        ),
-                      ],
-                    ),
+                  final confirmed = await _confirmQuoteAnswer(
+                    sheetContext,
+                    title: 'Decline this quote?',
+                    body:
+                        'You can ask your service provider for a revised '
+                        'quote.',
+                    confirmLabel: 'Yes, decline quote',
                   );
-                  if (confirmed == true && context.mounted) {
-                    Navigator.pop(context, 'DECLINED');
+                  if (confirmed && sheetContext.mounted) {
+                    Navigator.pop(sheetContext, 'DECLINED');
                   }
                 },
                 icon: const Icon(Icons.close),
@@ -731,25 +801,27 @@ class _ResourceList extends ConsumerWidget {
               ),
               const SizedBox(height: 8),
               OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(minimumSize: _minButtonSize),
                 onPressed: () async {
-                  final question = await _askQuoteQuestion(context);
+                  final question = await _askQuoteQuestion(sheetContext);
                   if (question == null ||
                       question.isEmpty ||
-                      !context.mounted) {
+                      !sheetContext.mounted) {
                     return;
                   }
                   final result = await ref
                       .read(portalRepositoryProvider)
                       .askQuoteQuestion(quoteId, question);
-                  if (!context.mounted) return;
+                  if (!sheetContext.mounted) return;
+                  final messenger = ScaffoldMessenger.of(sheetContext);
                   if (result is PortalSessionActive) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      const SnackBar(content: Text('Question sent')),
+                    messenger.showSnackBar(
+                      const SnackBar(content: Text(portalQuestionSent)),
                     );
                   } else if (result is PortalFailure) {
-                    ScaffoldMessenger.of(
-                      context,
-                    ).showSnackBar(SnackBar(content: Text(result.message)));
+                    messenger.showSnackBar(
+                      const SnackBar(content: Text(portalQuestionSendFailed)),
+                    );
                   }
                 },
                 icon: const Icon(Icons.help_outline),
@@ -765,18 +837,19 @@ class _ResourceList extends ConsumerWidget {
         .read(portalRepositoryProvider)
         .respondToQuote(quoteId, action);
     if (!context.mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
     if (result is PortalSessionActive) {
-      ScaffoldMessenger.of(context).showSnackBar(
+      messenger.showSnackBar(
         SnackBar(
           content: Text(
-            action == 'APPROVED' ? 'Quote accepted' : 'Quote declined',
+            action == 'APPROVED' ? portalQuoteApproved : portalQuoteDeclined,
           ),
         ),
       );
     } else if (result is PortalFailure) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(SnackBar(content: Text(result.message)));
+      messenger.showSnackBar(
+        const SnackBar(content: Text(portalQuoteSaveFailed)),
+      );
     }
   }
 }
@@ -852,7 +925,8 @@ class _TrackingStatusState extends ConsumerState<_TrackingStatus> {
 }
 
 /// Phase 7.7 — customer invoice sheet: balance, online checkout, payment
-/// states, receipts and disputes.
+/// states, receipts and disputes. Slice 1.20/2a: wording only — every status,
+/// date, amount and failure the homeowner sees is plain language.
 class _InvoiceSheet extends ConsumerStatefulWidget {
   const _InvoiceSheet({required this.invoice});
   final Map<String, dynamic> invoice;
@@ -869,8 +943,10 @@ class _InvoiceSheetState extends ConsumerState<_InvoiceSheet> {
 
   Map<String, dynamic> get invoice => widget.invoice;
 
+  String get _currency => invoice['currency']?.toString() ?? '';
+
   String _money(dynamic minor) =>
-      ((int.tryParse(minor?.toString() ?? '') ?? 0) / 100).toStringAsFixed(2);
+      portalMoney(portalMinorAmount(minor), _currency);
 
   bool get _payable {
     final status = invoice['status']?.toString() ?? '';
@@ -910,14 +986,10 @@ class _InvoiceSheetState extends ConsumerState<_InvoiceSheet> {
         }
         _payKey = '';
       } else {
-        setState(() => _message = 'Could not start checkout.');
+        setState(() => _message = portalCheckoutFailed);
       }
     } else {
-      setState(
-        () => _message = result is PortalFailure
-            ? result.message
-            : 'Payment failed',
-      );
+      setState(() => _message = portalCheckoutFailed);
     }
     if (mounted) setState(() => _paying = false);
   }
@@ -932,33 +1004,48 @@ class _InvoiceSheetState extends ConsumerState<_InvoiceSheet> {
     if (result is! PortalSessionActive || result.workspace == null) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(const SnackBar(content: Text('Could not load receipt')));
+      ).showSnackBar(const SnackBar(content: Text(portalReceiptLoadFailed)));
       return;
     }
     final receipt = result.workspace!;
     final invoiceRef = receipt['invoice'] as Map<String, dynamic>? ?? const {};
     final company = invoiceRef['company'] as Map<String, dynamic>? ?? const {};
+    final number = invoiceRef['invoiceNumber']?.toString() ?? '';
+    final companyName = company['name']?.toString() ?? '';
+    final method = receipt['method']?.toString() ?? '';
+    final paidOn = portalParseDate(receipt['receivedAt']);
+    final reference = receipt['providerPaymentId']?.toString() ?? '';
+    final amount = portalMoney(
+      portalMinorAmount(receipt['amountMinor']),
+      (receipt['currency'] ?? invoice['currency'])?.toString() ?? '',
+    );
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text('Receipt — ${invoiceRef['invoiceNumber'] ?? ''}'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(company['name']?.toString() ?? ''),
-            Text(
-              'Amount: ${receipt['currency'] ?? ''} ${_money(receipt['amountMinor'])}',
-            ),
-            Text('Method: ${receipt['method'] ?? ''}'),
-            if (receipt['receivedAt'] != null)
-              Text('Paid: ${receipt['receivedAt']}'),
-            if (receipt['providerPaymentId'] != null)
-              Text('Ref: ${receipt['providerPaymentId']}'),
-          ],
+        title: Text(number.isEmpty ? 'Receipt' : 'Receipt for invoice #$number'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (companyName.isNotEmpty)
+                Text(
+                  companyName,
+                  style: AeraTypography.body.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              Text('Amount paid: $amount'),
+              if (method.isNotEmpty)
+                Text('Paid by: ${portalPaymentMethodWords(method)}'),
+              if (paidOn != null) Text('Paid on ${portalDate(paidOn)}'),
+              if (reference.isNotEmpty) Text('Payment reference: $reference'),
+            ],
+          ),
         ),
         actions: [
           TextButton(
+            style: TextButton.styleFrom(minimumSize: _minButtonSize),
             onPressed: () => Navigator.of(dialogContext).pop(),
             child: const Text('Close'),
           ),
@@ -970,59 +1057,71 @@ class _InvoiceSheetState extends ConsumerState<_InvoiceSheet> {
   Future<void> _dispute() async {
     final id = invoice['id']?.toString();
     if (id == null || _disputing) return;
-    const reasons = {
-      'INCORRECT_AMOUNT': 'Incorrect amount',
-      'DUPLICATE_CHARGE': 'Duplicate charge',
-      'SERVICE_NOT_RENDERED': 'Service not rendered',
-      'GOODS_NOT_RECEIVED': 'Goods not received',
-      'OTHER': 'Other',
-    };
-    String reason = reasons.keys.first;
+    // The keys are the values the API expects; only their labels are
+    // customer wording.
+    const reasons = [
+      'INCORRECT_AMOUNT',
+      'DUPLICATE_CHARGE',
+      'SERVICE_NOT_RENDERED',
+      'GOODS_NOT_RECEIVED',
+      'OTHER',
+    ];
+    String reason = reasons.first;
     final messageController = TextEditingController();
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => StatefulBuilder(
         builder: (dialogContext, setDialogState) => AlertDialog(
-          title: const Text('Dispute this invoice'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              DropdownButtonFormField<String>(
-                initialValue: reason,
-                decoration: const InputDecoration(labelText: 'Reason'),
-                items: reasons.entries
-                    .map(
-                      (e) =>
-                          DropdownMenuItem(value: e.key, child: Text(e.value)),
-                    )
-                    .toList(),
-                onChanged: (v) => setDialogState(() => reason = v ?? reason),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: messageController,
-                maxLines: 3,
-                decoration: const InputDecoration(
-                  hintText: 'Tell us what is wrong…',
+          title: const Text('Report a problem'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  initialValue: reason,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'What is the problem?',
+                  ),
+                  items: reasons
+                      .map(
+                        (key) => DropdownMenuItem(
+                          value: key,
+                          child: Text(portalDisputeReasonWords(key)),
+                        ),
+                      )
+                      .toList(),
+                  onChanged: (v) => setDialogState(() => reason = v ?? reason),
                 ),
-              ),
-            ],
+                const SizedBox(height: 12),
+                TextField(
+                  controller: messageController,
+                  maxLines: 3,
+                  decoration: const InputDecoration(
+                    hintText: 'Tell us what went wrong…',
+                  ),
+                ),
+              ],
+            ),
           ),
           actions: [
             TextButton(
+              style: TextButton.styleFrom(minimumSize: _minButtonSize),
               onPressed: () => Navigator.of(dialogContext).pop(false),
               child: const Text('Cancel'),
             ),
             FilledButton(
+              style: FilledButton.styleFrom(minimumSize: _minButtonSize),
               onPressed: () => Navigator.of(dialogContext).pop(true),
-              child: const Text('Submit dispute'),
+              child: const Text('Send report'),
             ),
           ],
         ),
       ),
     );
     final message = messageController.text.trim();
-    messageController.dispose();
+    // Dispose after the dialog exit animation finishes rebuilding.
+    Future<void>.delayed(const Duration(milliseconds: 500), messageController.dispose);
     if (confirmed != true || message.isEmpty || !mounted) return;
     setState(() {
       _disputing = true;
@@ -1035,24 +1134,32 @@ class _InvoiceSheetState extends ConsumerState<_InvoiceSheet> {
           body: {'reason': reason, 'message': message},
         );
     if (!mounted) return;
-    if (result is PortalSessionActive) {
-      setState(() {
-        _message = 'Dispute submitted — our team will review it.';
-        _disputing = false;
-      });
-    } else {
-      setState(() {
-        _message = result is PortalFailure
-            ? result.message
-            : 'Could not submit dispute';
-        _disputing = false;
-      });
-    }
+    setState(() {
+      _message = result is PortalSessionActive
+          ? portalDisputeSent
+          : portalDisputeSendFailed;
+      _disputing = false;
+    });
+  }
+
+  Widget _amountRow(String label, dynamic minor) {
+    final style = AeraTypography.body.copyWith(fontWeight: FontWeight.w700);
+    return Padding(
+      padding: const EdgeInsets.only(top: 2),
+      child: Row(
+        children: [
+          Expanded(child: Text(label, style: style)),
+          const SizedBox(width: 12),
+          Text(_money(minor), style: style),
+        ],
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
-    final currency = invoice['currency']?.toString() ?? '';
+    final status = invoice['status']?.toString() ?? '';
+    final number = invoice['invoiceNumber']?.toString() ?? '';
     final payments = invoice['payments'] as List<dynamic>? ?? const [];
     final disputes = invoice['disputes'] as List<dynamic>? ?? const [];
     final openDispute = disputes.any(
@@ -1062,6 +1169,8 @@ class _InvoiceSheetState extends ConsumerState<_InvoiceSheet> {
       }.contains((d as Map)['status']?.toString()),
     );
     final sessionStatus = _latestSessionStatus;
+    final dueAt = portalParseDate(invoice['dueAt']);
+    final softLabel = AeraTypography.label.copyWith(color: AeraColors.inkSoft);
 
     return Padding(
       padding: EdgeInsets.only(
@@ -1075,22 +1184,54 @@ class _InvoiceSheetState extends ConsumerState<_InvoiceSheet> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'Invoice ${invoice['invoiceNumber'] ?? ''}',
-              style: AeraTypography.h2,
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    number.isEmpty ? 'Your invoice' : 'Invoice #$number',
+                    style: AeraTypography.h2,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                AeraStatusChip(
+                  label: portalInvoiceStatusWords(status),
+                  type: _invoiceChipType(status),
+                  showDot: true,
+                ),
+              ],
             ),
             const SizedBox(height: 8),
-            Text('Status: ${invoice['status'] ?? ''}'),
-            if (invoice['kind'] == 'DEPOSIT') const Text('Type: Deposit'),
-            Text('Total: $currency ${_money(invoice['totalMinor'])}'),
-            Text('Balance due: ${_money(invoice['balanceDueMinor'])}'),
-            if (invoice['dueAt'] != null) Text('Due ${invoice['dueAt']}'),
-            if (sessionStatus == 'OPEN')
+            if (invoice['kind'] == 'DEPOSIT')
               const Padding(
-                padding: EdgeInsets.only(top: 8),
+                padding: EdgeInsets.only(bottom: 4),
+                child: Text('This is a deposit invoice.'),
+              ),
+            _amountRow('Total', invoice['totalMinor']),
+            _amountRow('Amount due', invoice['balanceDueMinor']),
+            if (_payable && dueAt != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                status == 'OVERDUE'
+                    ? 'This invoice was due on ${portalDate(dueAt)}.'
+                    : 'Due by ${portalDate(dueAt)}.',
+                style: softLabel,
+              ),
+            ],
+            if (status == 'PAID') ...[
+              const SizedBox(height: 6),
+              Text('Paid in full. Thank you!', style: softLabel),
+            ] else if (status == 'VOID') ...[
+              const SizedBox(height: 6),
+              Text('This invoice was cancelled.', style: softLabel),
+            ],
+            if (sessionStatus == 'OPEN')
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
                 child: Text(
-                  'Payment pending — complete checkout to confirm.',
-                  style: TextStyle(color: Colors.orange),
+                  portalInvoicePaymentPending,
+                  style: AeraTypography.bodySm.copyWith(
+                    color: AeraColors.warning,
+                  ),
                 ),
               )
             else if (sessionStatus == 'EXPIRED' || sessionStatus == 'FAILED')
@@ -1098,9 +1239,11 @@ class _InvoiceSheetState extends ConsumerState<_InvoiceSheet> {
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
                   sessionStatus == 'EXPIRED'
-                      ? 'Checkout expired — start a new payment.'
-                      : 'Payment failed — please try again.',
-                  style: const TextStyle(color: Colors.red),
+                      ? portalInvoiceCheckoutExpired
+                      : portalInvoicePaymentFailed,
+                  style: AeraTypography.bodySm.copyWith(
+                    color: AeraColors.danger,
+                  ),
                 ),
               ),
             if (_message != null)
@@ -1111,6 +1254,7 @@ class _InvoiceSheetState extends ConsumerState<_InvoiceSheet> {
             if (_payable) ...[
               const SizedBox(height: 16),
               FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: _minButtonSize),
                 onPressed: _paying ? null : _pay,
                 icon: _paying
                     ? const SizedBox(
@@ -1122,51 +1266,67 @@ class _InvoiceSheetState extends ConsumerState<_InvoiceSheet> {
                 label: Text(
                   _paying
                       ? 'Starting checkout…'
-                      : 'Pay $currency ${_money(invoice['balanceDueMinor'])}',
+                      : 'Pay ${_money(invoice['balanceDueMinor'])}',
                 ),
               ),
             ],
             if (payments.isNotEmpty) ...[
               const SizedBox(height: 16),
-              Text('Payments', style: AeraTypography.h3),
+              Text('Payments received', style: AeraTypography.h3),
               ...payments.map((raw) {
                 final p = raw as Map<String, dynamic>;
+                final method = p['method']?.toString() ?? '';
+                final paidOn = portalParseDate(p['receivedAt']);
+                final detail = [
+                  if (method.isNotEmpty) portalPaymentMethodWords(method),
+                  if (paidOn != null) portalDate(paidOn),
+                ].join(' · ');
                 return ListTile(
-                  dense: true,
                   contentPadding: EdgeInsets.zero,
-                  title: Text(
-                    '$currency ${_money(p['amountMinor'])} — ${p['method'] ?? ''}',
+                  title: Text(_money(p['amountMinor'])),
+                  subtitle: detail.isEmpty ? null : Text(detail),
+                  trailing: Text(
+                    'View receipt',
+                    style: AeraTypography.label.copyWith(
+                      color: AeraColors.accent,
+                    ),
                   ),
-                  subtitle: Text('${p['receivedAt'] ?? ''}'),
-                  trailing: const Icon(Icons.receipt_long),
                   onTap: () => _showReceipt(p),
                 );
               }),
             ],
             if (disputes.isNotEmpty) ...[
               const SizedBox(height: 16),
-              Text('Disputes', style: AeraTypography.h3),
+              Text('Problems you reported', style: AeraTypography.h3),
               ...disputes.map((raw) {
                 final d = raw as Map<String, dynamic>;
+                final resolution = portalDisputeResolutionWords(
+                  d['resolution']?.toString(),
+                );
                 return ListTile(
-                  dense: true,
                   contentPadding: EdgeInsets.zero,
-                  title: Text('${d['reason'] ?? ''} — ${d['status'] ?? ''}'),
-                  subtitle: d['resolution'] != null
-                      ? Text('Resolved: ${d['resolution']}')
-                      : null,
+                  title: Text(
+                    portalDisputeReasonWords(d['reason']?.toString()),
+                  ),
+                  subtitle: Text(
+                    resolution == null
+                        ? portalDisputeStatusWords(d['status']?.toString())
+                        : '${portalDisputeStatusWords(d['status']?.toString())}'
+                              '. $resolution',
+                  ),
                 );
               }),
             ],
-            if (!openDispute &&
-                invoice['status'] != 'PAID' &&
-                invoice['status'] != 'VOID') ...[
+            if (!openDispute && status != 'PAID' && status != 'VOID') ...[
               const SizedBox(height: 8),
               TextButton.icon(
+                style: TextButton.styleFrom(minimumSize: _minButtonSize),
                 onPressed: _disputing ? null : _dispute,
                 icon: const Icon(Icons.flag_outlined),
                 label: Text(
-                  _disputing ? 'Submitting…' : 'Dispute this invoice',
+                  _disputing
+                      ? 'Sending…'
+                      : 'Report a problem with this invoice',
                 ),
               ),
             ],
@@ -1174,6 +1334,23 @@ class _InvoiceSheetState extends ConsumerState<_InvoiceSheet> {
         ),
       ),
     );
+  }
+}
+
+/// Chip colour for an invoice status; the words come from
+/// [portalInvoiceStatusWords].
+AeraStatusType _invoiceChipType(String status) {
+  switch (status) {
+    case 'PAID':
+      return AeraStatusType.completed;
+    case 'OVERDUE':
+      return AeraStatusType.danger;
+    case 'VOID':
+      return AeraStatusType.neutral;
+    case 'PARTIALLY_PAID':
+    case 'ISSUED':
+    default:
+      return AeraStatusType.warning;
   }
 }
 
