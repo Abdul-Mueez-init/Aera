@@ -180,6 +180,25 @@ const portalDisputeSendFailed =
 const portalReceiptLoadFailed =
     "We couldn't load your receipt just now. Please try again in a moment.";
 
+/// Request intake and conversation: fixed homeowner messages.
+const portalRequestSubmitFailed =
+    "We couldn't send your request just now. Please try again in a moment.";
+const portalRequestAddressRequired = 'Enter a street address and city.';
+const portalRequestChooseAddress = 'Choose a service address.';
+const portalRequestMessageSendFailed =
+    "We couldn't send your message just now. Please try again in a moment.";
+
+/// Appointment proposal messages.
+const portalProposalPickFailed =
+    "We couldn't save that appointment time. Please choose a time and try again.";
+const portalProposalConfirmFailed =
+    "We couldn't confirm your appointment just now. Please try again in a moment.";
+const portalProposalExpired =
+    'These appointment options are no longer available. Contact your service provider for new times.';
+const portalProposalNoTimes =
+    'There are no appointment times to choose from yet. Check back soon.';
+const portalProposalTimeUnavailable = 'Time to be confirmed';
+
 /// Workspace lists: what each empty tab says.
 const portalNoRequestsYet =
     'You have no requests yet. Tap "New request" to ask for service.';

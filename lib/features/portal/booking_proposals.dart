@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/aera_typography.dart';
+import 'portal_wording.dart';
 import 'data/portal_repository.dart';
 
 /// Phase 5.6 — customer appointment proposals. Renders OPEN proposals as
@@ -29,12 +30,9 @@ class _BookingProposalsState extends ConsumerState<BookingProposals> {
   final Map<String, Map<String, dynamic>> _picked = {};
 
   String _fmt(dynamic iso) {
-    final parsed = DateTime.tryParse(iso?.toString() ?? '');
-    if (parsed == null) return iso?.toString() ?? '';
-    final local = parsed.toLocal();
-    final hh = local.hour.toString().padLeft(2, '0');
-    final mm = local.minute.toString().padLeft(2, '0');
-    return '${local.month}/${local.day} $hh:$mm';
+    final parsed = portalParseDate(iso);
+    if (parsed == null) return portalProposalTimeUnavailable;
+    return '${portalDate(parsed)}, ${portalTime(parsed)}';
   }
 
   List<Map<String, dynamic>> _windows(Map<String, dynamic> proposal) {
@@ -78,7 +76,7 @@ class _BookingProposalsState extends ConsumerState<BookingProposals> {
     if (result is PortalFailure) {
       ScaffoldMessenger.of(
         context,
-      ).showSnackBar(SnackBar(content: Text(result.message)));
+      ).showSnackBar(const SnackBar(content: Text(portalProposalPickFailed)));
     }
   }
 
@@ -120,10 +118,8 @@ class _BookingProposalsState extends ConsumerState<BookingProposals> {
       SnackBar(
         content: Text(
           confirmResult is PortalSessionActive
-              ? 'Appointment confirmed'
-              : confirmResult is PortalFailure
-              ? confirmResult.message
-              : 'Could not confirm booking',
+              ? 'Your appointment is confirmed.'
+              : portalProposalConfirmFailed,
         ),
       ),
     );
@@ -162,11 +158,14 @@ class _BookingProposalsState extends ConsumerState<BookingProposals> {
               style: AeraTypography.labelUpper,
             ),
             if (status == 'OPEN' && picked == null) ...[
+              if (_windows(proposal).isEmpty)
+                const Padding(padding: EdgeInsets.only(top: 8), child: Text(portalProposalNoTimes)),
               const SizedBox(height: 8),
               for (final window in _windows(proposal))
                 Padding(
                   padding: const EdgeInsets.only(bottom: 6),
                   child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(48)),
                     onPressed: busy ? null : () => _pick(proposal, window),
                     child: Text(
                       '${_fmt(window['startsAt'])} – ${_fmt(window['endsAt'])}',
@@ -177,6 +176,7 @@ class _BookingProposalsState extends ConsumerState<BookingProposals> {
             if ((status == 'PICKED' || picked != null) && !done) ...[
               const SizedBox(height: 8),
               FilledButton.icon(
+                style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
                 onPressed: busy ? null : () => _confirm(proposal),
                 icon: busy
                     ? const SizedBox(
@@ -185,13 +185,15 @@ class _BookingProposalsState extends ConsumerState<BookingProposals> {
                         child: CircularProgressIndicator(strokeWidth: 2),
                       )
                     : const Icon(Icons.event_available, size: 18),
-                label: const Text('Confirm booking'),
+                label: const Text('Confirm this appointment'),
               ),
             ],
+            if (status == 'EXPIRED')
+              const Padding(padding: EdgeInsets.only(top: 8), child: Text(portalProposalExpired)),
             if (done && _confirmed.contains(id))
               const Padding(
                 padding: EdgeInsets.only(top: 8),
-                child: Text('Booking confirmed'),
+                child: Text('Your appointment is confirmed.'),
               ),
           ],
         ),

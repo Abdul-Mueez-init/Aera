@@ -7,6 +7,7 @@ import 'package:image_picker/image_picker.dart';
 import '../../core/theme/aera_colors.dart';
 import '../../core/theme/aera_typography.dart';
 import 'booking_proposals.dart';
+import 'portal_wording.dart';
 import 'data/portal_repository.dart';
 
 /// One picked photo tracked through presign → PUT → confirm.
@@ -146,11 +147,11 @@ class _RequestIntakeSheetState extends ConsumerState<RequestIntakeSheet> {
     if (_submitting || !(_formKey.currentState?.validate() ?? false)) return;
     final newAddress = _useNewAddress ? _newAddressPayload() : null;
     if (_useNewAddress && newAddress == null) {
-      setState(() => _error = 'Enter the new address line and city');
+      setState(() => _error = portalRequestAddressRequired);
       return;
     }
     if (!_useNewAddress && _addressId == null) {
-      setState(() => _error = 'Choose a service address');
+      setState(() => _error = portalRequestChooseAddress);
       return;
     }
     setState(() {
@@ -175,9 +176,7 @@ class _RequestIntakeSheetState extends ConsumerState<RequestIntakeSheet> {
     if (result is! PortalSessionActive || result.workspace?['id'] == null) {
       setState(() {
         _submitting = false;
-        _error = result is PortalFailure
-            ? result.message
-            : 'Could not submit the request';
+        _error = portalRequestSubmitFailed;
       });
       return;
     }
@@ -251,46 +250,47 @@ class _RequestIntakeSheetState extends ConsumerState<RequestIntakeSheet> {
           controller: scrollController,
           padding: const EdgeInsets.fromLTRB(20, 0, 20, 24),
           children: [
-            Text('New service request', style: AeraTypography.h2),
+            Text('Tell us what you need', style: AeraTypography.h2),
             const SizedBox(height: 16),
-            _section('What’s wrong?'),
+            _section('About the problem'),
             TextFormField(
               controller: _title,
-              decoration: const InputDecoration(labelText: 'Short title'),
+              decoration: const InputDecoration(labelText: 'What do you need help with?'),
               validator: (v) =>
-                  (v == null || v.trim().isEmpty) ? 'Required' : null,
+                  (v == null || v.trim().isEmpty) ? 'Enter a short title.' : null,
             ),
             const SizedBox(height: 8),
             TextFormField(
               controller: _description,
               maxLines: 3,
               decoration: const InputDecoration(
-                labelText: 'Describe the problem',
+                labelText: 'Tell us what is happening',
               ),
               validator: (v) =>
-                  (v == null || v.trim().isEmpty) ? 'Required' : null,
+                  (v == null || v.trim().isEmpty) ? 'Describe the problem.' : null,
             ),
             const SizedBox(height: 8),
             TextFormField(
               controller: _category,
-              decoration: const InputDecoration(labelText: 'Service category'),
+              decoration: const InputDecoration(labelText: 'Type of service',
+                hintText: 'e.g. Heating, cooling, or plumbing'),
               validator: (v) =>
-                  (v == null || v.trim().isEmpty) ? 'Required' : null,
+                  (v == null || v.trim().isEmpty) ? 'Enter the type of service.' : null,
             ),
             const SizedBox(height: 8),
             TextFormField(
               controller: _equipment,
               decoration: const InputDecoration(
-                labelText: 'Equipment (optional)',
-                hintText: 'e.g. Carrier 3-ton AC, model…',
+                labelText: 'Equipment details (optional)',
+                hintText: 'Brand, model, or equipment size',
               ),
             ),
             const SizedBox(height: 20),
-            _section('Where?'),
+            _section('Where do you need service?'),
             if (widget.addresses.isNotEmpty)
               SegmentedButton<bool>(
                 segments: const [
-                  ButtonSegment(value: false, label: Text('Saved address')),
+                  ButtonSegment(value: false, label: Text('Saved')),
                   ButtonSegment(value: true, label: Text('New address')),
                 ],
                 selected: {_useNewAddress},
@@ -312,14 +312,14 @@ class _RequestIntakeSheetState extends ConsumerState<RequestIntakeSheet> {
                   Expanded(
                     child: TextFormField(
                       controller: _newRegion,
-                      decoration: const InputDecoration(labelText: 'State'),
+                      decoration: const InputDecoration(labelText: 'State or region'),
                     ),
                   ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: TextFormField(
                       controller: _newPostal,
-                      decoration: const InputDecoration(labelText: 'ZIP'),
+                      decoration: const InputDecoration(labelText: 'ZIP code'),
                     ),
                   ),
                 ],
@@ -342,7 +342,7 @@ class _RequestIntakeSheetState extends ConsumerState<RequestIntakeSheet> {
                 onChanged: (value) => setState(() => _addressId = value),
               ),
             const SizedBox(height: 20),
-            _section('When?'),
+            _section('When would you like a visit?'),
             Wrap(
               spacing: 8,
               children: _timings.entries
@@ -356,7 +356,7 @@ class _RequestIntakeSheetState extends ConsumerState<RequestIntakeSheet> {
                   .toList(),
             ),
             const SizedBox(height: 20),
-            _section('Photos'),
+            _section('Add photos (optional)'),
             Wrap(
               spacing: 8,
               runSpacing: 8,
@@ -373,7 +373,7 @@ class _RequestIntakeSheetState extends ConsumerState<RequestIntakeSheet> {
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: Text(
-                  'Some photos failed to upload — tap to retry after submitting.',
+                  'Some photos could not be uploaded.',
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
@@ -387,6 +387,7 @@ class _RequestIntakeSheetState extends ConsumerState<RequestIntakeSheet> {
               ),
             const SizedBox(height: 20),
             FilledButton(
+              style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(48)),
               onPressed: _submitting ? null : _submit,
               child: _submitting
                   ? const SizedBox(
@@ -394,7 +395,7 @@ class _RequestIntakeSheetState extends ConsumerState<RequestIntakeSheet> {
                       width: 20,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  : const Text('Submit request'),
+                  : const Text('Send service request'),
             ),
           ],
         ),
@@ -507,7 +508,7 @@ class _RequestThreadSheetState extends ConsumerState<RequestThreadSheet> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            result is PortalFailure ? result.message : 'Could not send',
+            portalRequestMessageSendFailed,
           ),
         ),
       );
@@ -579,10 +580,10 @@ class _RequestThreadSheetState extends ConsumerState<RequestThreadSheet> {
                             fallbackRequestId: widget.requestId,
                           ),
                         ],
-                        Text('Conversation', style: AeraTypography.labelUpper),
+                        Text('Messages with your service team', style: AeraTypography.labelUpper),
                         const SizedBox(height: 8),
                         if ((_messages ?? const []).isEmpty)
-                          const Text('No messages yet')
+                          const Text('No messages yet. Send a message below if you have a question.')
                         else
                           ...(_messages as List).map((raw) {
                             final message = raw as Map<String, dynamic>;
@@ -622,7 +623,7 @@ class _RequestThreadSheetState extends ConsumerState<RequestThreadSheet> {
                       minLines: 1,
                       maxLines: 3,
                       decoration: const InputDecoration(
-                        hintText: 'Reply…',
+                        hintText: 'Write a message…',
                         isDense: true,
                       ),
                       onSubmitted: (_) => _send(),
@@ -630,6 +631,7 @@ class _RequestThreadSheetState extends ConsumerState<RequestThreadSheet> {
                   ),
                   const SizedBox(width: 8),
                   IconButton.filled(
+                    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
                     onPressed: _sending ? null : _send,
                     icon: _sending
                         ? const SizedBox(
