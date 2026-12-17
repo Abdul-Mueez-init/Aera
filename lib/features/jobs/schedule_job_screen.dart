@@ -9,8 +9,11 @@ import '../../core/theme/aera_typography.dart';
 import '../../core/widgets/aera_app_bar.dart';
 import '../../core/widgets/aera_button.dart';
 import '../../core/widgets/aera_card.dart';
+import '../calendar/providers/calendar_provider.dart';
+import '../customers/providers/customers_provider.dart';
 import 'data/jobs_repository.dart';
 import 'providers/jobs_provider.dart';
+import 'widgets/job_dispatch_actions.dart';
 
 class _TimeSlot {
   const _TimeSlot(
@@ -49,10 +52,77 @@ class _ScheduleJobScreenState extends ConsumerState<ScheduleJobScreen> {
   bool _initializedFromJob = false;
   bool _submitting = false;
 
-  late final List<DateTime> _days = List.generate(
-    5,
-    (i) => DateTime.now().add(Duration(days: i)),
-  );
+  late final List<DateTime> _days = List.generate(5, (i) {
+    final now = DateTime.now();
+    return DateTime(now.year, now.month, now.day + i);
+  });
+
+  // Reschedule prefill. The time only moves if the user picks a different
+  // day or taps an arrival window.
+  int _initialDay = 0;
+  bool _slotPicked = false;
+
+  void _initializeFrom(Job job) {
+    _selectedTechnicianId = job.assignedTechnician?.id;
+    _initializedFromJob = true;
+
+    final start = job.scheduledStart?.toLocal();
+    if (job.status != 'SCHEDULED' || start == null) return;
+
+    final day = DateTime(start.year, start.month, start.day);
+    if (!_days.contains(day)) {
+      // Overdue or further out than the five chips: show the real day too.
+      _days
+        ..add(day)
+        ..sort();
+    }
+    _initialDay = _days.indexOf(day);
+    _selectedDay = _initialDay;
+
+    final minutes = start.hour * 60 + start.minute;
+    int distance(_TimeSlot s) =>
+        (s.startHour * 60 + s.startMinute - minutes).abs();
+    final nearest = _slots.reduce((a, b) => distance(b) < distance(a) ? b : a);
+    _selectedSlot = _slots.indexOf(nearest);
+  }
+
+  (DateTime, DateTime) _selectedWindow() {
+    final day = _days[_selectedDay];
+    final slot = _slots[_selectedSlot];
+    return (
+      DateTime(day.year, day.month, day.day, slot.startHour, slot.startMinute),
+      DateTime(day.year, day.month, day.day, slot.endHour, slot.endMinute),
+    );
+  }
+
+  bool _movesTime(Job job) {
+    final start = job.scheduledStart;
+    final end = job.scheduledEnd;
+    if (start == null || end == null) return true;
+    if (_selectedDay == _initialDay && !_slotPicked) return false;
+    final (newStart, newEnd) = _selectedWindow();
+    return !newStart.isAtSameMomentAs(start) || !newEnd.isAtSameMomentAs(end);
+  }
+
+  String _windowText(DateTime start, DateTime end) =>
+      '${DateFormat('EEE d MMM, h:mm a').format(start.toLocal())} - '
+      '${DateFormat('h:mm a').format(end.toLocal())}';
+
+  String _technicianName(String id) {
+    final list = ref.read(techniciansProvider).valueOrNull ?? const [];
+    for (final tech in list) {
+      if (tech.id == id) return tech.fullName;
+    }
+    return 'this technician';
+  }
+
+  void _leaveReschedule() {
+    if (context.canPop()) {
+      context.pop();
+    } else {
+      context.go('/dashboard');
+    }
+  }
 
   Future<void> _confirm(Job job) async {
     if (_selectedTechnicianId == null) {
@@ -62,68 +132,95 @@ class _ScheduleJobScreenState extends ConsumerState<ScheduleJobScreen> {
       return;
     }
 
-    final day = _days[_selectedDay];
-    final slot = _slots[_selectedSlot];
-    final scheduledStart = DateTime(
-      day.year,
-      day.month,
-      day.day,
-      slot.startHour,
-      slot.startMinute,
-    );
-    final scheduledEnd = DateTime(
-      day.year,
-      day.month,
-      day.day,
-      slot.endHour,
-      slot.endMinute,
-    );
+    final isReschedule = job.status == 'SCHEDULED';
+    final technicianId = _selectedTechnicianId!;
+    final techChanged = technicianId != job.assignedTechnician?.id;
+    final movesTime = !isReschedule || _movesTime(job);
+
+    if (!techChanged && !movesTime) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Nothing changed')));
+      _leaveReschedule();
+      return;
+    }
+
+    final (scheduledStart, scheduledEnd) = _selectedWindow();
+    var technicianSaved = false;
 
     setState(() => _submitting = true);
     try {
       final repo = ref.read(jobsRepositoryProvider);
+      var warnings = <JobScheduleWarning>[];
 
       // The server refuses to schedule a job that has no technician, so the
       // assignment has to be saved BEFORE the schedule call.
-      if (_selectedTechnicianId != job.assignedTechnician?.id) {
-        await repo.assignTechnician(job.id, _selectedTechnicianId);
+      if (techChanged) {
+        final assigned = await repo.assignTechnician(job.id, technicianId);
+        warnings = assigned.warnings;
+        technicianSaved = true;
       }
 
-      final result = await repo.scheduleJob(
-        job.id,
-        scheduledStart: scheduledStart,
-        scheduledEnd: scheduledEnd,
-        reschedule: job.status == 'SCHEDULED',
-      );
-
-      ref.invalidate(jobsListProvider);
-      ref.invalidate(jobDetailProvider(job.id));
+      if (movesTime) {
+        final result = await repo.scheduleJob(
+          job.id,
+          scheduledStart: scheduledStart,
+          scheduledEnd: scheduledEnd,
+          reschedule: isReschedule,
+        );
+        // Checked against the new time, so it replaces the assign warnings.
+        warnings = result.warnings;
+      }
 
       if (mounted) {
-        final warningText = result.warnings.isNotEmpty
-            ? ' — heads up: technician has ${result.warnings.length} overlapping job(s)'
-            : '';
+        final String message;
+        if (isReschedule) {
+          final done = movesTime
+              ? 'Job rescheduled'
+              : 'Technician changed. Time not moved.';
+          message = warnings.isEmpty
+              ? done
+              : doubleBookingMessage(_technicianName(technicianId));
+        } else {
+          final warningText = warnings.isNotEmpty
+              ? ' — heads up: technician has ${warnings.length} overlapping job(s)'
+              : '';
+          message = 'Job dispatched$warningText';
+        }
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text('Job dispatched$warningText')));
-        context.go('/dashboard');
+        ).showSnackBar(SnackBar(content: Text(message)));
+        if (isReschedule) {
+          _leaveReschedule();
+        } else {
+          context.go('/dashboard');
+        }
       }
     } on ApiException catch (e) {
       if (mounted) {
+        final message = isReschedule && technicianSaved
+            ? 'Technician changed, but the time was not moved. ${e.message}'
+            : e.message;
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(SnackBar(content: Text(e.message)));
+        ).showSnackBar(SnackBar(content: Text(message)));
       }
     } catch (_) {
       if (mounted) {
+        final message = isReschedule && technicianSaved
+            ? 'Technician changed, but the time was not moved.'
+            : 'Could not schedule job';
         ScaffoldMessenger.of(
           context,
-        ).showSnackBar(const SnackBar(content: Text('Could not schedule job')));
+        ).showSnackBar(SnackBar(content: Text(message)));
       }
     } finally {
       // The assignment may have been saved even if scheduling failed.
       ref.invalidate(jobsListProvider);
       ref.invalidate(jobDetailProvider(job.id));
+      ref.invalidate(dayScheduleProvider);
+      ref.invalidate(workloadProvider);
+      ref.invalidate(customerJobsProvider);
       if (mounted) setState(() => _submitting = false);
     }
   }
@@ -136,7 +233,9 @@ class _ScheduleJobScreenState extends ConsumerState<ScheduleJobScreen> {
     return Scaffold(
       backgroundColor: AeraColors.canvas,
       appBar: AeraAppBar(
-        title: 'Schedule Dispatch',
+        title: jobAsync.valueOrNull?.status == 'SCHEDULED'
+            ? 'Reschedule Job'
+            : 'Schedule Dispatch',
         subtitle: jobAsync.maybeWhen(
           data: (job) => 'Order #${job.jobNumber}',
           orElse: () => null,
@@ -176,9 +275,16 @@ class _ScheduleJobScreenState extends ConsumerState<ScheduleJobScreen> {
           ),
           data: (job) {
             if (!_initializedFromJob) {
-              _selectedTechnicianId = job.assignedTechnician?.id;
-              _initializedFromJob = true;
+              // A refresh still shows the old cached job: wait for the
+              // fresh one before prefilling from it.
+              if (jobAsync.isLoading) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              _initializeFrom(job);
             }
+            final isReschedule = job.status == 'SCHEDULED';
+            final currentStart = job.scheduledStart;
+            final currentEnd = job.scheduledEnd;
 
             return ListView(
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
@@ -307,7 +413,10 @@ class _ScheduleJobScreenState extends ConsumerState<ScheduleJobScreen> {
                       borderColor: isSelected
                           ? AeraColors.accent
                           : AeraColors.line,
-                      onTap: () => setState(() => _selectedSlot = index),
+                      onTap: () => setState(() {
+                        _selectedSlot = index;
+                        _slotPicked = true;
+                      }),
                       child: Row(
                         children: [
                           Icon(
@@ -410,10 +519,28 @@ class _ScheduleJobScreenState extends ConsumerState<ScheduleJobScreen> {
                 ),
                 const SizedBox(height: 24),
 
+                if (isReschedule &&
+                    currentStart != null &&
+                    currentEnd != null) ...[
+                  Text(
+                    'Currently: ${_windowText(currentStart, currentEnd)}',
+                    style: AeraTypography.bodySm,
+                  ),
+                  Text(
+                    _movesTime(job)
+                        ? 'New time: ${_windowText(_selectedWindow().$1, _selectedWindow().$2)}'
+                        : 'Time stays the same',
+                    style: AeraTypography.bodyMedium,
+                  ),
+                  const SizedBox(height: 12),
+                ],
+
                 AeraButton(
                   text: _submitting
-                      ? 'Dispatching...'
-                      : 'Confirm Dispatch & Alert Crew',
+                      ? (isReschedule ? 'Saving...' : 'Dispatching...')
+                      : (isReschedule
+                            ? 'Confirm Reschedule'
+                            : 'Confirm Dispatch & Alert Crew'),
                   icon: _submitting
                       ? null
                       : const Icon(

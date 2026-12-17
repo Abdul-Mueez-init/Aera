@@ -24,6 +24,7 @@ import 'data/jobs_repository.dart' show Job, Technician, jobsRepositoryProvider;
 import 'job_price_label.dart';
 import 'providers/jobs_provider.dart';
 import 'widgets/job_callback_card.dart';
+import 'widgets/job_dispatch_actions.dart';
 import 'widgets/job_portal_card.dart';
 
 // Needed for technician list
@@ -1366,6 +1367,15 @@ class _JobDetailScreenState extends ConsumerState<JobDetailScreen> {
                       ),
                     ),
                   ),
+
+                if (job.status == 'SCHEDULED') ...[
+                  const SizedBox(height: 10),
+                  JobDispatchActions(
+                    jobId: job.id,
+                    status: job.status,
+                    currentTechnicianId: job.assignedTechnician?.id,
+                  ),
+                ],
 
                 // Technician field-execution entry point: notes, evidence
                 // photos, parts, and completion all live in the dedicated

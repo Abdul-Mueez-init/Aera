@@ -6,6 +6,7 @@ import 'package:aera/features/jobs/schedule_job_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 
 class _MockJobsRepository extends JobsRepository {
   _MockJobsRepository({required this.job, required this.technicians})
@@ -17,6 +18,8 @@ class _MockJobsRepository extends JobsRepository {
   bool assignCalled = false;
   String? assignedTechId;
   bool scheduleCalled = false;
+  DateTime? scheduledStart;
+  bool? wasReschedule;
 
   @override
   Future<Job> getJob(String id) async => job;
@@ -42,11 +45,137 @@ class _MockJobsRepository extends JobsRepository {
     bool reschedule = false,
   }) async {
     scheduleCalled = true;
+    this.scheduledStart = scheduledStart;
+    wasReschedule = reschedule;
     return JobMutationResult(job: job, warnings: const []);
   }
 }
 
+Future<void> _settle(WidgetTester tester) async {
+  for (var i = 0; i < 6; i++) {
+    await tester.pump(const Duration(milliseconds: 100));
+  }
+}
+
+const _currentTech = Technician(
+  id: 'tech-1',
+  firstName: 'Ann',
+  lastName: 'Lee',
+);
+const _otherTech = Technician(id: 'tech-2', firstName: 'Cal', lastName: 'Roe');
+
+/// SCHEDULED ten days out at 10:30, which matches no arrival window and is
+/// outside the five default day chips.
+Job _scheduledJob() {
+  final now = DateTime.now();
+  return Job(
+    id: 'job-123',
+    jobNumber: 42,
+    status: 'SCHEDULED',
+    priority: 'NORMAL',
+    serviceType: 'AC Repair',
+    problemDescription: 'No cooling',
+    scheduledStart: DateTime(now.year, now.month, now.day + 10, 10, 30),
+    scheduledEnd: DateTime(now.year, now.month, now.day + 10, 12),
+    assignedTechnician: _currentTech,
+    customer: const JobCustomer(
+      id: 'cust-1',
+      firstName: 'Alice',
+      lastName: 'Smith',
+    ),
+    serviceAddress: const ServiceAddress(
+      id: 'addr-1',
+      label: 'Home',
+      line1: '100 Main St',
+      city: 'Austin',
+      region: 'TX',
+      postalCode: '78701',
+      countryCode: 'US',
+    ),
+    createdAt: now,
+    updatedAt: now,
+  );
+}
+
+Future<_MockJobsRepository> _pumpReschedule(WidgetTester tester) async {
+  tester.view.physicalSize = const Size(800, 2400);
+  tester.view.devicePixelRatio = 1.0;
+  addTearDown(tester.view.reset);
+
+  final repo = _MockJobsRepository(
+    job: _scheduledJob(),
+    technicians: [_currentTech, _otherTech],
+  );
+  final router = GoRouter(
+    routes: [
+      GoRoute(
+        path: '/',
+        builder: (_, _) => const Scaffold(body: Text('BOARD')),
+      ),
+      GoRoute(
+        path: '/schedule-job',
+        builder: (_, _) => const ScheduleJobScreen(jobId: 'job-123'),
+      ),
+    ],
+  );
+  addTearDown(router.dispose);
+
+  await tester.pumpWidget(
+    ProviderScope(
+      overrides: [jobsRepositoryProvider.overrideWithValue(repo)],
+      child: MaterialApp.router(routerConfig: router),
+    ),
+  );
+  router.push('/schedule-job');
+  await _settle(tester);
+  return repo;
+}
+
 void main() {
+  testWidgets('reschedule: confirming unchanged moves nothing', (tester) async {
+    final repo = await _pumpReschedule(tester);
+
+    expect(find.text('Reschedule Job'), findsOneWidget);
+    expect(find.text('Time stays the same'), findsOneWidget);
+    await tester.tap(find.text('Confirm Reschedule'));
+    await _settle(tester);
+
+    expect(repo.assignCalled, isFalse);
+    expect(repo.scheduleCalled, isFalse);
+    expect(find.text('BOARD'), findsOneWidget);
+  });
+
+  testWidgets('reschedule: a tapped window is sent as the new time', (
+    tester,
+  ) async {
+    final repo = await _pumpReschedule(tester);
+
+    await tester.tap(find.text('14:00 - 16:00'));
+    await tester.pump();
+    await tester.tap(find.text('Confirm Reschedule'));
+    await _settle(tester);
+
+    expect(repo.scheduleCalled, isTrue);
+    expect(repo.wasReschedule, isTrue);
+    expect(repo.scheduledStart!.hour, 14);
+    expect(repo.scheduledStart!.day, _scheduledJob().scheduledStart!.day);
+    expect(repo.assignCalled, isFalse);
+  });
+
+  testWidgets('reschedule: changing only the technician keeps the time', (
+    tester,
+  ) async {
+    final repo = await _pumpReschedule(tester);
+
+    await tester.tap(find.text('Cal Roe'));
+    await tester.pump();
+    await tester.tap(find.text('Confirm Reschedule'));
+    await _settle(tester);
+
+    expect(repo.assignedTechId, 'tech-2');
+    expect(repo.scheduleCalled, isFalse);
+  });
+
   final testJob = Job(
     id: 'job-123',
     jobNumber: 42,

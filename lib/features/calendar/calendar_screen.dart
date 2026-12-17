@@ -8,6 +8,7 @@ import '../../core/theme/aera_radii.dart';
 import '../../core/theme/aera_typography.dart';
 import '../../core/widgets/aera_card.dart';
 import '../../core/widgets/aera_status_chip.dart';
+import '../jobs/widgets/job_dispatch_actions.dart';
 import 'data/calendar_repository.dart';
 import 'providers/calendar_provider.dart';
 
@@ -514,6 +515,7 @@ class _LanesView extends ConsumerWidget {
                   .where((j) => j.assignedTechnician?.id == entry.technician.id)
                   .toList();
               return _lane(
+                id: entry.technician.id,
                 title: entry.technician.fullName,
                 subtitle:
                     '${entry.jobCount} job${entry.jobCount == 1 ? '' : 's'} today',
@@ -523,6 +525,7 @@ class _LanesView extends ConsumerWidget {
             }),
             if (unassigned.isNotEmpty)
               _lane(
+                id: 'unassigned',
                 title: 'Unassigned',
                 subtitle:
                     '${unassigned.length} job${unassigned.length == 1 ? '' : 's'} need a technician',
@@ -537,6 +540,7 @@ class _LanesView extends ConsumerWidget {
   }
 
   Widget _lane({
+    required String id,
     required String title,
     required String subtitle,
     required String avatarInitials,
@@ -544,6 +548,7 @@ class _LanesView extends ConsumerWidget {
     bool isWarning = false,
   }) {
     return Padding(
+      key: ValueKey('lane-$id'),
       padding: const EdgeInsets.only(bottom: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -678,6 +683,11 @@ class _ScheduledJobCard extends StatelessWidget {
                 ),
               ),
             ],
+          ),
+          JobDispatchActions(
+            jobId: job.id,
+            status: job.status,
+            currentTechnicianId: job.assignedTechnician?.id,
           ),
         ],
       ),
