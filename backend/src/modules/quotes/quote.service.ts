@@ -486,7 +486,56 @@ export async function reviseQuote(context: AuthContext, quoteId: string) {
   return jsonSafe(revision);
 }
 
-export async function sendQuote(context: AuthContext, quoteId: string) {
+export interface SendQuoteOptions {
+  /**
+   * The office confirmed a courtesy quote. Lets an ALL-$0 quote through;
+   * it never lets a mixed priced + $0 quote through.
+   */
+  allowZeroAmount?: boolean;
+}
+
+/** A quote line that would show the customer $0.00. */
+export type UnpricedQuoteItem = { id: string; name: string };
+
+/**
+ * Refuses a quote that would reach a customer with a $0 line (B4b).
+ *
+ * - No $0 lines: passes.
+ * - Every line is $0: passes only with `allowZeroAmount` (courtesy quote).
+ * - Mixed priced + $0 lines: ALWAYS refused. A priced total hiding a $0
+ *   placeholder is the exact case this guard exists for.
+ *
+ * `allZero` in the error payload is how the app tells "confirm a courtesy
+ * quote" apart from "price these first" without guessing from line items.
+ * Pure: no I/O, so it can run inside the send transaction.
+ */
+export function assertNoUnpricedQuoteLines(
+  items: { id: string; description: string; totalMinor: bigint }[],
+  allowZeroAmount: boolean,
+) {
+  const unpriced: UnpricedQuoteItem[] = items
+    .filter((item) => item.totalMinor === 0n)
+    .map((item) => ({ id: item.id, name: item.description }));
+  if (unpriced.length === 0) return;
+  const allZero = unpriced.length === items.length;
+  if (allZero && allowZeroAmount) return;
+  throw new AppError(
+    "QUOTE_UNPRICED_ITEMS",
+    "Price every line on this quote before sending it",
+    422,
+    {
+      itemIds: unpriced.map((item) => item.id),
+      items: unpriced,
+      allZero,
+    },
+  );
+}
+
+export async function sendQuote(
+  context: AuthContext,
+  quoteId: string,
+  options: SendQuoteOptions = {},
+) {
   const quote = await prisma.quote.findFirst({
     where: { id: quoteId, companyId: context.companyId },
     select: {
@@ -532,8 +581,20 @@ export async function sendQuote(context: AuthContext, quoteId: string) {
         depositType: true,
         depositValue: true,
         totalMinor: true,
+        items: {
+          orderBy: { sortOrder: "asc" },
+          select: { id: true, description: true, totalMinor: true },
+        },
       },
     });
+    // B4b — read the lines inside the send transaction, right before the
+    // status flips, so the guard sees what is actually being sent. This is
+    // the only code path that moves a quote to SENT (staff send and resend
+    // of a DECLINED quote both land here; portal never sends).
+    assertNoUnpricedQuoteLines(
+      depositQuote.items,
+      options.allowZeroAmount === true,
+    );
     const depositMinor = computeDepositMinor(
       depositQuote.depositType,
       depositQuote.depositValue,

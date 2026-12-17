@@ -355,8 +355,17 @@ class QuotesRepository {
     return Quote.fromJson(res as Map<String, dynamic>);
   }
 
-  Future<Quote> sendQuote(String quoteId) async {
-    final res = await _client.post('/api/v1/quotes/$quoteId/send');
+  /// [allowZeroAmount] is only ever sent as `true`, after the office
+  /// confirmed a courtesy quote. The server still refuses a quote that mixes
+  /// priced and $0 lines whatever this says.
+  Future<Quote> sendQuote(
+    String quoteId, {
+    bool allowZeroAmount = false,
+  }) async {
+    final res = await _client.post(
+      '/api/v1/quotes/$quoteId/send',
+      body: allowZeroAmount ? {'allowZeroAmount': true} : null,
+    );
     return Quote.fromJson(res as Map<String, dynamic>);
   }
 

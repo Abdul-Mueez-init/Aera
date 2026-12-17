@@ -12,6 +12,7 @@ import '../../core/widgets/aera_status_chip.dart';
 import '../jobs/providers/jobs_provider.dart';
 import 'data/quotes_repository.dart';
 import 'providers/quotes_provider.dart';
+import 'widgets/quote_send_dialogs.dart';
 
 AeraStatusType _quoteStatusType(String status) {
   switch (status) {
@@ -124,10 +125,12 @@ class _QuoteDetailScreenState extends ConsumerState<QuoteDetailScreen> {
     );
   }
 
-  Future<void> _sendQuote() async {
+  Future<void> _sendQuote({bool allowZeroAmount = false}) async {
     setState(() => _sending = true);
     try {
-      await ref.read(quotesRepositoryProvider).sendQuote(widget.quoteId);
+      await ref
+          .read(quotesRepositoryProvider)
+          .sendQuote(widget.quoteId, allowZeroAmount: allowZeroAmount);
       ref.invalidate(quoteDetailProvider(widget.quoteId));
       ref.invalidate(quotesListProvider);
       if (mounted) {
@@ -136,7 +139,12 @@ class _QuoteDetailScreenState extends ConsumerState<QuoteDetailScreen> {
         ).showSnackBar(const SnackBar(content: Text('Quote sent to customer')));
       }
     } catch (e) {
-      if (mounted) {
+      if (e is ApiException && e.code == 'QUOTE_UNPRICED_ITEMS') {
+        await _handleUnpricedQuote(
+          e.details,
+          alreadyConfirmed: allowZeroAmount,
+        );
+      } else if (mounted) {
         final message = e is ApiException
             ? (e.code == 'QUOTE_REQUIRES_JOB'
                   ? 'Connect this quote to a job first'
@@ -148,6 +156,26 @@ class _QuoteDetailScreenState extends ConsumerState<QuoteDetailScreen> {
       }
     } finally {
       if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  /// A $0 line stopped the send. All-$0: ask the office to confirm a
+  /// courtesy quote, then resend with the flag. Mixed (or unknown): blocked
+  /// message only, with no confirm option. [alreadyConfirmed] stops a
+  /// confirmed resend from re-asking if the server still answers all-$0.
+  Future<void> _handleUnpricedQuote(
+    Object? details, {
+    required bool alreadyConfirmed,
+  }) async {
+    if (!mounted) return;
+    final parsed = UnpricedQuoteDetails.fromDetails(details);
+    if (!parsed.allZero || alreadyConfirmed) {
+      await showUnpricedQuoteDialog(context, names: parsed.names);
+      return;
+    }
+    final confirmed = await showCourtesyQuoteDialog(context);
+    if (confirmed && mounted) {
+      await _sendQuote(allowZeroAmount: true);
     }
   }
 

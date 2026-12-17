@@ -59,6 +59,11 @@ const listSchema = z.object({
   page: z.coerce.number().int().positive().default(1),
   pageSize: z.coerce.number().int().positive().max(100).default(20),
 });
+// B4b — `allowZeroAmount` confirms an all-$0 "courtesy quote". It never
+// unlocks a quote that mixes priced and $0 lines (the service refuses it).
+const sendSchema = z.object({
+  allowZeroAmount: z.boolean().optional(),
+});
 const followUpSchema = z.object({
   page: z.coerce.number().int().positive().default(1),
   pageSize: z.coerce.number().int().positive().max(100).default(20),
@@ -190,8 +195,20 @@ router.post(
   requireAuth,
   requireRole(...managerRoles),
   async (request, response) => {
+    // Body is optional (existing clients send none). A malformed body is
+    // rejected rather than silently ignored: a wrongly-typed allowZeroAmount
+    // must never be read as "not confirmed" by accident.
+    const parsed = sendSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
     response.status(200).json({
-      data: await sendQuote(request.auth!, routeId(request.params.quoteId)),
+      data: await sendQuote(
+        request.auth!,
+        routeId(request.params.quoteId),
+        parsed.data,
+      ),
     });
   },
 );
