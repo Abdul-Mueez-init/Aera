@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../auth/data/auth_repository.dart';
 import '../auth/providers/auth_provider.dart';
 import '../accounting/accounting_copy.dart';
+import '../settings/widgets/export_data_tile.dart';
 import '../../core/theme/aera_colors.dart';
 import '../../core/theme/aera_typography.dart';
 import '../../core/widgets/aera_card.dart';
@@ -193,6 +194,9 @@ class MoreScreen extends ConsumerWidget {
               subtitle: AccountingCopy.moreTileSubtitle,
               route: '/accounting',
             ),
+          // Owner only: it is the whole company's data, and the server
+          // answers 403 to every other role.
+          if (role == 'OWNER') const ExportDataTile(),
           _navItem(
             context,
             icon: Icons.person,

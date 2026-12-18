@@ -13,6 +13,20 @@ typedef TokenRefreshCallback = Future<String?> Function();
 /// offline is not the same as expired.
 typedef SessionExpiredCallback = Future<void> Function();
 
+/// A successful response whose body has NOT been read yet (see
+/// [ApiClient.getStream]). The caller must listen to [body] to the end.
+class ApiDownload {
+  const ApiDownload({required this.body, required this.headers});
+
+  /// The raw bytes, delivered as they arrive. A stalled connection surfaces
+  /// as a `TimeoutException` on this stream; a cut connection as the
+  /// transport's own error.
+  final Stream<List<int>> body;
+
+  /// Response headers with lower-case names.
+  final Map<String, String> headers;
+}
+
 final apiClientProvider = Provider<ApiClient>((ref) {
   return ApiClient();
 });
@@ -30,6 +44,10 @@ class ApiClient {
 
   // Default timeout: 30 seconds for most requests
   static const Duration _defaultTimeout = Duration(seconds: 30);
+
+  // A streamed body may legitimately take minutes in total, but it must keep
+  // moving: no bytes for this long means the connection is dead.
+  static const Duration _defaultStreamIdleTimeout = Duration(minutes: 2);
 
   /// The refresh that is currently running, shared by every request that hits
   /// a 401 in the meantime. The backend rotates refresh tokens and revokes the
@@ -119,9 +137,14 @@ class ApiClient {
   /// token and [retryOnUnauthorized] is true. That keeps a wrong-password
   /// login (401 without any token) and the refresh call itself out of the
   /// refresh machinery.
-  Future<http.Response> _sendWithRefresh(
-    Future<http.Response> Function() request, {
+  ///
+  /// [discard] is called on the rejected first response just before it is
+  /// retried. A streamed response must be drained there, otherwise its
+  /// connection is never released; buffered responses need nothing.
+  Future<T> _sendWithRefresh<T extends http.BaseResponse>(
+    Future<T> Function() request, {
     bool retryOnUnauthorized = true,
+    Future<void> Function(T response)? discard,
   }) async {
     final sentToken = _accessToken;
     final response = await request();
@@ -140,6 +163,7 @@ class ApiClient {
     if (currentToken != null &&
         currentToken.isNotEmpty &&
         currentToken != sentToken) {
+      await discard?.call(response);
       return request();
     }
 
@@ -148,6 +172,7 @@ class ApiClient {
       return response;
     }
     _accessToken = newToken;
+    await discard?.call(response);
     return request();
   }
 
@@ -203,6 +228,55 @@ class ApiClient {
           ),
     );
     return _processResponse(response);
+  }
+
+  /// GET whose body is handed over as a stream instead of being buffered in
+  /// memory (use for large downloads; every other call here buffers).
+  ///
+  /// Shares the normal 401 refresh-and-retry. A non-2xx answer is small JSON,
+  /// so it is read in full and thrown as the same [ApiException] the other
+  /// calls throw. [timeout] bounds the wait for the response headers;
+  /// [idleTimeout] bounds the silence between body chunks.
+  Future<ApiDownload> getStream(
+    String path, {
+    Map<String, String>? queryParameters,
+    Map<String, String>? headers,
+    Duration? timeout,
+    Duration? idleTimeout,
+  }) async {
+    final uri = _buildUri(path, queryParameters);
+    final response = await _sendWithRefresh<http.StreamedResponse>(
+      () => _client
+          .send(
+            // A request can only be sent once, so each attempt builds its own.
+            http.Request('GET', uri)..headers.addAll(_buildHeaders(headers)),
+          )
+          .timeout(
+            timeout ?? _defaultTimeout,
+            onTimeout: () => throw TimeoutException('GET request timed out'),
+          ),
+      discard: (rejected) => rejected.stream.drain<void>(),
+    );
+
+    if (response.statusCode >= 200 && response.statusCode < 300) {
+      return ApiDownload(
+        body: response.stream.timeout(idleTimeout ?? _defaultStreamIdleTimeout),
+        headers: {
+          for (final entry in response.headers.entries)
+            entry.key.toLowerCase(): entry.value,
+        },
+      );
+    }
+
+    final failure = await http.Response.fromStream(
+      response,
+    ).timeout(timeout ?? _defaultTimeout);
+    _processResponse(failure); // always throws for a non-2xx status
+    throw ApiException(
+      statusCode: failure.statusCode,
+      code: 'HTTP_${failure.statusCode}',
+      message: 'Request failed with status ${failure.statusCode}',
+    );
   }
 
   Future<dynamic> post(

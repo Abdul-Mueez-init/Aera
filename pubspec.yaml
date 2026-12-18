@@ -53,6 +53,9 @@ dependencies:
   geolocator: ^14.0.2
   # New in Phase E1: maps integration and phone calls for technician workflow
   url_launcher: ^6.3.1
+  # Task 2.2a slice 2 (approved, the only new dependency of this task): hands
+  # the downloaded data export to the system share sheet.
+  share_plus: ^12.0.2
   sentry_flutter: ^9.30.1
   # Phase 12 — crash/error reporting (Sentry): sentry_dart_plugin for symbol upload
   sentry_dart_plugin: ^3.4.0
