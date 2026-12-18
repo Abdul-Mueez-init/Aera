@@ -2,7 +2,11 @@ import { AppError } from "../../common/errors.js";
 import { env } from "../../config/env.js";
 import { prisma } from "../../db/prisma.js";
 import { getCompanyContacts } from "./portal.contacts.js";
-import { createPortalSession, revokePortalSession } from "./portal.session.js";
+import {
+  createPortalSession,
+  portalCompanyCancelledError,
+  revokePortalSession,
+} from "./portal.session.js";
 import { hashToken } from "./portal.tokens.js";
 import { closePortalIfDone } from "./portal.grants.js";
 import { processQuoteResponse } from "../quotes/quote.service.js";
@@ -33,6 +37,7 @@ export async function exchangeToken(token: string, userAgent?: string) {
         select: {
           name: true,
           phone: true,
+          cancelledAt: true,
         },
       },
     },
@@ -56,6 +61,7 @@ export async function exchangeToken(token: string, userAgent?: string) {
             select: {
               name: true,
               phone: true,
+              cancelledAt: true,
             },
           },
         },
@@ -76,6 +82,13 @@ export async function exchangeToken(token: string, userAgent?: string) {
       410,
       { state: "DEACTIVATED", ...contacts },
     );
+  }
+
+  // A cancelled shop is closed to its customers. Checked before anything is
+  // written, so the link is NOT burned: if the owner reopens the company, an
+  // unexpired link still works.
+  if (grant.company.cancelledAt !== null) {
+    throw await portalCompanyCancelledError(grant.companyId);
   }
 
   // An archived customer must not be able to open a fresh session even

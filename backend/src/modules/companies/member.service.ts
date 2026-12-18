@@ -229,6 +229,7 @@ export async function acceptInvitation(
 
   const member = await prisma.companyMember.findUnique({
     where: { invitationTokenHash: tokenHash },
+    include: { company: { select: { cancelledAt: true } } },
   });
 
   if (
@@ -274,6 +275,19 @@ export async function acceptInvitation(
     );
   }
 
+  // A cancelled company is read-only, so nobody can join it. Checked only
+  // after the accepter has proved the invited email, so the generic error
+  // above stays the only answer for anyone without it. The invitation is
+  // left untouched: if the owner reopens the company, an unexpired code
+  // works again.
+  if (member.company.cancelledAt !== null) {
+    throw new AppError(
+      "INVITATION_COMPANY_CANCELLED",
+      "This company's account is cancelled, so no one can join it right now. Ask the owner to reopen it, then try this link again.",
+      403,
+    );
+  }
+
   let newPasswordHash: string | null = null;
   if (invitedUser.passwordHash) {
     const matches = await verifyPassword(password, invitedUser.passwordHash);
@@ -295,6 +309,8 @@ export async function acceptInvitation(
         status: "INVITED",
         invitationTokenHash: tokenHash,
         invitationTokenExpiresAt: { gt: new Date() },
+        // Closes the gap if the company is cancelled after the check above.
+        company: { cancelledAt: null },
       },
       data: {
         status: "ACTIVE",

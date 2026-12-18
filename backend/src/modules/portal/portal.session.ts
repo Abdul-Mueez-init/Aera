@@ -66,6 +66,26 @@ export function clearPortalSessionCookie(response: Response): void {
   });
 }
 
+/**
+ * The closed screen a customer sees while the shop's account is cancelled.
+ * Deliberately the SAME 410 body as a deactivated link (state DEACTIVATED
+ * plus the company contacts), so the existing closed screen shows without
+ * any client change. Nothing is revoked or burned when this is thrown:
+ * grants and sessions stay as they were, so reopening the company brings
+ * every still-valid link and session back.
+ */
+export async function portalCompanyCancelledError(
+  companyId: string,
+): Promise<AppError> {
+  const contacts = await getCompanyContacts(companyId);
+  return new AppError(
+    "PORTAL_ACCESS_DEACTIVATED",
+    "Portal access has been deactivated",
+    410,
+    { state: "DEACTIVATED", ...contacts },
+  );
+}
+
 type PrismaLike =
   typeof prisma | Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 
@@ -145,6 +165,7 @@ export async function validatePortalSession(sessionToken: string): Promise<{
   const session = await prisma.portalSession.findUnique({
     where: { sessionTokenHash },
     include: {
+      company: { select: { cancelledAt: true } },
       grant: {
         select: {
           id: true,
@@ -172,6 +193,13 @@ export async function validatePortalSession(sessionToken: string): Promise<{
       410,
       { state: "DEACTIVATED", ...contacts },
     );
+  }
+
+  // A cancelled shop is closed to its customers too. Read from the database
+  // on every request, so reopening takes effect immediately and nothing
+  // about the session itself is changed.
+  if (session.company.cancelledAt !== null) {
+    throw await portalCompanyCancelledError(session.companyId);
   }
 
   // Defence in depth: archiving a customer deactivates their grants,

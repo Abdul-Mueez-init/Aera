@@ -18,6 +18,26 @@ export function reactivateUntil(cancelledAt: Date): Date {
   );
 }
 
+/**
+ * What a client needs to show the read-only banner: when the company was
+ * cancelled and until when the owner can reopen it themselves. Both are
+ * null for an active company. Derived from the stored date only, so it
+ * carries nothing secret.
+ */
+export interface CompanyLifecycleView {
+  cancelledAt: Date | null;
+  reactivateUntil: Date | null;
+}
+
+export function companyLifecycleView(
+  cancelledAt: Date | null,
+): CompanyLifecycleView {
+  return {
+    cancelledAt,
+    reactivateUntil: cancelledAt === null ? null : reactivateUntil(cancelledAt),
+  };
+}
+
 export interface CancelResult {
   cancelledAt: Date;
   reactivateUntil: Date;

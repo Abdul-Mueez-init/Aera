@@ -10,6 +10,10 @@ import {
 } from "../../common/auth/tokens.js";
 import type { AuthContext } from "../../common/auth/auth.types.js";
 import { acceptInvitation } from "../companies/member.service.js";
+import {
+  companyLifecycleView,
+  type CompanyLifecycleView,
+} from "../companies/company-cancellation.service.js";
 
 interface RegisterInput {
   email: string;
@@ -39,8 +43,29 @@ interface AuthResult {
     name: string;
     slug: string;
     onboardingComplete: boolean;
-  };
+  } & CompanyLifecycleView;
   role: "OWNER" | "DISPATCHER" | "TECHNICIAN";
+}
+
+/**
+ * The one place a company row becomes the `company` part of an auth
+ * response. Fields are listed explicitly so a new column on Company can
+ * never leak into a login/refresh/me response by accident.
+ */
+function toAuthCompany(company: {
+  id: string;
+  name: string;
+  slug: string;
+  onboardingCompletedAt: Date | null;
+  cancelledAt: Date | null;
+}): AuthResult["company"] {
+  return {
+    id: company.id,
+    name: company.name,
+    slug: company.slug,
+    onboardingComplete: company.onboardingCompletedAt !== null,
+    ...companyLifecycleView(company.cancelledAt),
+  };
 }
 
 function normalizeEmail(email: string): string {
@@ -142,12 +167,7 @@ export async function register(input: RegisterInput): Promise<AuthResult> {
         firstName: result.user.firstName,
         lastName: result.user.lastName,
       },
-      {
-        id: result.company.id,
-        name: result.company.name,
-        slug: result.company.slug,
-        onboardingComplete: result.company.onboardingCompletedAt !== null,
-      },
+      toAuthCompany(result.company),
     );
   } catch (error) {
     if (isUniqueConstraintError(error)) {
@@ -188,11 +208,24 @@ export async function login(input: LoginInput): Promise<AuthResult> {
     );
   }
 
-  const membership = await prisma.companyMember.findFirst({
-    where: { userId: user.id, status: "ACTIVE" },
-    include: { company: true },
-    orderBy: { createdAt: "asc" },
-  });
+  // Someone in several companies lands in a live one first. A cancelled
+  // company (read-only) is only the fallback, so one closed account never
+  // hides the others. Within each group the oldest membership wins, as before.
+  const membership =
+    (await prisma.companyMember.findFirst({
+      where: {
+        userId: user.id,
+        status: "ACTIVE",
+        company: { cancelledAt: null },
+      },
+      include: { company: true },
+      orderBy: { createdAt: "asc" },
+    })) ??
+    (await prisma.companyMember.findFirst({
+      where: { userId: user.id, status: "ACTIVE" },
+      include: { company: true },
+      orderBy: { createdAt: "asc" },
+    }));
 
   if (!membership) {
     throw new AppError(
@@ -215,12 +248,7 @@ export async function login(input: LoginInput): Promise<AuthResult> {
       firstName: user.firstName,
       lastName: user.lastName,
     },
-    {
-      id: membership.company.id,
-      name: membership.company.name,
-      slug: membership.company.slug,
-      onboardingComplete: membership.company.onboardingCompletedAt !== null,
-    },
+    toAuthCompany(membership.company),
   );
 }
 
@@ -350,12 +378,7 @@ export async function rotateRefreshSession(
       firstName: session.user.firstName,
       lastName: session.user.lastName,
     },
-    company: {
-      id: session.company.id,
-      name: session.company.name,
-      slug: session.company.slug,
-      onboardingComplete: session.company.onboardingCompletedAt !== null,
-    },
+    company: toAuthCompany(session.company),
     role: membership.role,
   };
 }
@@ -410,12 +433,7 @@ export async function acceptInvitationAndLogin(
       firstName: user.firstName,
       lastName: user.lastName,
     },
-    {
-      id: membership.company.id,
-      name: membership.company.name,
-      slug: membership.company.slug,
-      onboardingComplete: membership.company.onboardingCompletedAt !== null,
-    },
+    toAuthCompany(membership.company),
   );
 }
 
@@ -445,12 +463,7 @@ export async function getCurrentUser(context: AuthContext) {
       firstName: membership.user.firstName,
       lastName: membership.user.lastName,
     },
-    company: {
-      id: membership.company.id,
-      name: membership.company.name,
-      slug: membership.company.slug,
-      onboardingComplete: membership.company.onboardingCompletedAt !== null,
-    },
+    company: toAuthCompany(membership.company),
     role: membership.role,
   };
 }
