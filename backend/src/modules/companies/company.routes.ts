@@ -1,6 +1,15 @@
 import { Router } from "express";
 import { z } from "zod";
-import { requireAuth, requireRole } from "../../common/auth/auth.middleware.js";
+import {
+  allowWhenCompanyCancelled,
+  requireAuth,
+  requireRole,
+} from "../../common/auth/auth.middleware.js";
+import { companyCancelRateLimiter } from "../../common/rateLimit.js";
+import {
+  cancelCompany,
+  reactivateCompany,
+} from "./company-cancellation.service.js";
 import { AppError } from "../../common/errors.js";
 import { prisma } from "../../db/prisma.js";
 import { createCompanyLogoReadUrl } from "../../common/storage/supabase-storage.adapter.js";
@@ -8,6 +17,10 @@ import { onboardingRouter } from "./onboarding.routes.js";
 
 const router = Router();
 router.use("/current/onboarding", onboardingRouter);
+
+const cancelCompanySchema = z.object({
+  password: z.string().min(1).max(200),
+});
 
 const createCompanySchema = z.object({
   name: z.string().trim().min(1).max(120),
@@ -320,6 +333,43 @@ router.patch(
     });
 
     response.status(200).json({ data: serializeCompany(updated) });
+  },
+);
+
+// OWNER only. Cancelling makes the company read-only (nothing is deleted),
+// so this route and the reopen route below are the only writes that still
+// work once the company is cancelled (allowWhenCompanyCancelled).
+router.post(
+  "/current/cancel",
+  allowWhenCompanyCancelled,
+  requireAuth,
+  requireRole("OWNER"),
+  companyCancelRateLimiter,
+  async (request, response) => {
+    const parsed = cancelCompanySchema.safeParse(request.body);
+    if (!parsed.success) {
+      response.status(422).json({
+        error: {
+          code: "VALIDATION_FAILED",
+          message: "Enter your password to cancel.",
+        },
+      });
+      return;
+    }
+
+    const result = await cancelCompany(request.auth!, parsed.data.password);
+    response.status(200).json({ data: result });
+  },
+);
+
+router.post(
+  "/current/reactivate",
+  allowWhenCompanyCancelled,
+  requireAuth,
+  requireRole("OWNER"),
+  async (request, response) => {
+    const result = await reactivateCompany(request.auth!);
+    response.status(200).json({ data: result });
   },
 );
 

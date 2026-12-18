@@ -300,3 +300,28 @@ export const trackingRateLimiter = rateLimit({
     );
   },
 });
+
+/**
+ * Cancelling a company asks for the owner's password, so a stolen or
+ * unlocked phone must not be able to guess it. Keyed by user id (mounted
+ * after requireAuth), and only FAILED attempts count: the real owner who
+ * types it right the first time is never slowed down. Not skipped under
+ * NODE_ENV=test, so the suite can prove it; each test owner is a fresh user.
+ */
+export const companyCancelRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: true,
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  keyGenerator: (request) => request.auth?.userId ?? "unauthenticated",
+  handler: (_request, _response, next) => {
+    next(
+      new AppError(
+        "RATE_LIMITED",
+        "Too many wrong passwords. Please wait a few minutes and try again.",
+        429,
+      ),
+    );
+  },
+});

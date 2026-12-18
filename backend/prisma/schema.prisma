@@ -19,6 +19,11 @@ enum CompanyMemberStatus {
   SUSPENDED
 }
 
+enum CompanyLifecycleEventType {
+  CANCELLED
+  REACTIVATED
+}
+
 enum CustomerStatus {
   ACTIVE
   ARCHIVED
@@ -382,6 +387,7 @@ model User {
   resolvedInvoiceDisputes    InvoiceDispute[]           @relation("InvoiceDisputeResolvers")
   invoiceDisputeEvents       InvoiceDisputeEvent[]      @relation("InvoiceDisputeEventActors")
   authoredFindings           JobFinding[]               @relation("JobFindingAuthors")
+  companyLifecycleEvents     CompanyLifecycleEvent[]    @relation("CompanyLifecycleActors")
   assignedChangeRequests     JobChangeRequest[]         @relation("JobChangeRequestTechnicians")
   idempotencyKeys            IdempotencyKey[]
   authorizedChangeRequests   JobChangeRequest[]         @relation("JobChangeRequestAuthorizers")
@@ -422,6 +428,11 @@ model Company {
   /// Set once, when the starter pricebook is added. Never cleared, so owner
   /// edits and deletions are not undone by a later seed.
   pricebookSeededAt             DateTime?
+  /// Set when the owner cancels. A cancelled company is READ-ONLY: everyone
+  /// can still sign in, look at their data and export it, but every write is
+  /// refused. Nothing is ever deleted. Null = active. The owner can clear it
+  /// within COMPANY_REACTIVATION_WINDOW_DAYS; after that, support only.
+  cancelledAt                   DateTime?
   memberships                   CompanyMember[]
   refreshSessions               RefreshSession[]
   customers                     Customer[]
@@ -475,6 +486,7 @@ model Company {
   quoteAcceptances              QuoteAcceptance[]
   services                      CompanyService[]
   pricebookItems                PricebookItem[]
+  lifecycleEvents               CompanyLifecycleEvent[]
   serviceZones                  CompanyServiceZone[]
   businessHours                 CompanyBusinessHours[]
   technicianWorkingHours        TechnicianWorkingHours[]
@@ -670,6 +682,21 @@ model CompanyMember {
   @@unique([companyId, userId])
   @@index([companyId, role, status])
   @@map("company_members")
+}
+
+/// Append-only record of who cancelled or reopened a company, and when.
+/// Written in the same transaction as the change itself; never updated.
+model CompanyLifecycleEvent {
+  id          String                    @id @default(uuid()) @db.Uuid
+  companyId   String                    @db.Uuid
+  actorUserId String?                   @db.Uuid
+  type        CompanyLifecycleEventType
+  createdAt   DateTime                  @default(now())
+  company     Company                   @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  actor       User?                     @relation("CompanyLifecycleActors", fields: [actorUserId], references: [id], onDelete: SetNull)
+
+  @@index([companyId, createdAt(sort: Desc)])
+  @@map("company_lifecycle_events")
 }
 
 model RefreshSession {
