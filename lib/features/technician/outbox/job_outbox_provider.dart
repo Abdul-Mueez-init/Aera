@@ -60,14 +60,16 @@ class _ApiOutboxPhotoSender implements OutboxPhotoSender {
 /// disabled: it holds nothing and refuses new writes.
 ///
 final jobOutboxProvider = StateNotifierProvider<JobOutbox, OutboxState>((ref) {
-  final user = ref.watch(currentUserProvider);
-  final company = ref.watch(currentCompanyProvider);
+  // Ids only: the queue's scope depends on nothing else, and a change to
+  // the company's cancelled state must not rebuild (and so restart) it.
+  final userId = ref.watch(currentUserProvider.select((user) => user?.id));
+  final companyId = ref.watch(
+    currentCompanyProvider.select((company) => company?.id),
+  );
   final client = ref.watch(apiClientProvider);
   final store = ref.watch(outboxStoreProvider);
   final files = ref.watch(outboxFilesProvider);
   final photoSender = ref.watch(outboxPhotoSenderProvider);
-  final userId = user?.id;
-  final companyId = company?.id;
 
   return JobOutbox(
     store: store,

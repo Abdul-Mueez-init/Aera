@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:sentry_flutter/sentry_flutter.dart';
 import '../data/auth_repository.dart';
@@ -43,6 +44,21 @@ final currentCompanyProvider = Provider<AuthCompany?>((ref) {
 final currentRoleProvider = Provider<String?>((ref) {
   final session = ref.watch(authNotifierProvider).valueOrNull;
   return session?.role;
+});
+
+/// True while the signed-in company is cancelled (read-only). Only changes
+/// when the cancelled state itself changes.
+final companyCancelledProvider = Provider<bool>((ref) {
+  return ref.watch(
+    currentCompanyProvider.select((company) => company?.isCancelled ?? false),
+  );
+});
+
+/// Until when the owner can reopen the cancelled company alone, or null.
+final companyReactivateUntilProvider = Provider<DateTime?>((ref) {
+  return ref.watch(
+    currentCompanyProvider.select((company) => company?.reactivateUntil),
+  );
 });
 
 class AuthNotifier extends StateNotifier<AsyncValue<AuthSession?>> {
@@ -214,6 +230,32 @@ class AuthNotifier extends StateNotifier<AsyncValue<AuthSession?>> {
       // Whatever went wrong above, the saved copies must not outlive the
       // sign-out. Never throws.
       await cache?.clearAll();
+    }
+  }
+
+  /// Records that the signed-in company was cancelled (pass both dates) or
+  /// reopened (pass neither), from the server's own answer, so the banner
+  /// and the read-only state change without a restart.
+  ///
+  /// The in-memory state changes first; saving it for the next offline start
+  /// is best effort, because the next start asks the server again anyway.
+  /// Reads and invalidates no other provider (see the class rule above).
+  Future<void> applyCompanyLifecycle({
+    DateTime? cancelledAt,
+    DateTime? reactivateUntil,
+  }) async {
+    final current = state.valueOrNull;
+    if (current == null) return;
+    final company = current.company.withLifecycle(
+      cancelledAt: cancelledAt,
+      reactivateUntil: reactivateUntil,
+    );
+    state = AsyncValue.data(current.withCompany(company));
+    try {
+      await _repo.saveCompany(company);
+    } catch (error) {
+      // Type only: never the message.
+      debugPrint('Saving the company state failed: ${error.runtimeType}');
     }
   }
 

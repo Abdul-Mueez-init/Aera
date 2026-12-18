@@ -9,6 +9,7 @@ import 'core/router/app_router.dart';
 import 'core/config/app_config.dart';
 import 'core/network/sentry_scrub.dart';
 import 'features/portal/portal_launch_fragment.dart';
+import 'features/settings/widgets/read_only_banner.dart';
 import 'features/technician/outbox/outbox_sync.dart';
 
 Future<void> main() async {
@@ -81,8 +82,11 @@ class AeraApp extends ConsumerWidget {
       theme: AeraTheme.lightTheme,
       routerConfig: router,
       // Task 1.13b2: retries waiting technician writes (start, resume, timer).
-      builder: (context, child) =>
-          OutboxSync(child: child ?? const SizedBox.shrink()),
+      // Task 2.2c: the read-only banner of a cancelled company sits above
+      // every screen, whatever the role.
+      builder: (context, child) => OutboxSync(
+        child: ReadOnlyBannerHost(child: child ?? const SizedBox.shrink()),
+      ),
     );
   }
 }

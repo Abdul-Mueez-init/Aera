@@ -88,12 +88,24 @@ class AuthCompany {
   final String slug;
   final bool onboardingComplete;
 
+  /// When the company was cancelled; null while it is open. A cancelled
+  /// company is read-only: the server refuses every write.
+  final DateTime? cancelledAt;
+
+  /// Until when the owner can reopen a cancelled company alone; null while
+  /// the company is open.
+  final DateTime? reactivateUntil;
+
   const AuthCompany({
     required this.id,
     required this.name,
     required this.slug,
     this.onboardingComplete = true,
+    this.cancelledAt,
+    this.reactivateUntil,
   });
+
+  bool get isCancelled => cancelledAt != null;
 
   factory AuthCompany.fromJson(Map<String, dynamic> json) => AuthCompany(
     id: json['id'] as String,
@@ -101,6 +113,27 @@ class AuthCompany {
     slug: json['slug'] as String? ?? '',
     onboardingComplete: json['onboardingComplete'] as bool? ?? true,
     // Tolerate old session JSON with onboardingStep, but don't store it
+    cancelledAt: _parseInstant(json['cancelledAt']),
+    reactivateUntil: _parseInstant(json['reactivateUntil']),
+  );
+
+  /// A missing, null or unreadable date means "not cancelled" rather than a
+  /// broken sign-in: an old saved session has neither field.
+  static DateTime? _parseInstant(Object? value) =>
+      value is String ? DateTime.tryParse(value)?.toUtc() : null;
+
+  /// The same company with a new cancelled/open state. Pass both dates for a
+  /// cancelled company and neither for an open one.
+  AuthCompany withLifecycle({
+    DateTime? cancelledAt,
+    DateTime? reactivateUntil,
+  }) => AuthCompany(
+    id: id,
+    name: name,
+    slug: slug,
+    onboardingComplete: onboardingComplete,
+    cancelledAt: cancelledAt,
+    reactivateUntil: reactivateUntil,
   );
 
   Map<String, dynamic> toJson() => {
@@ -108,6 +141,12 @@ class AuthCompany {
     'name': name,
     'slug': slug,
     'onboardingComplete': onboardingComplete,
+    // Written only while cancelled, so an open company's saved JSON is
+    // unchanged.
+    if (cancelledAt case final at?)
+      'cancelledAt': at.toUtc().toIso8601String(),
+    if (reactivateUntil case final until?)
+      'reactivateUntil': until.toUtc().toIso8601String(),
   };
 }
 
@@ -132,6 +171,15 @@ class AuthSession {
     user: AuthUser.fromJson(json['user'] as Map<String, dynamic>),
     company: AuthCompany.fromJson(json['company'] as Map<String, dynamic>),
     role: json['role'] as String? ?? 'OWNER',
+  );
+
+  /// The same session with a changed company (cancelled or reopened).
+  AuthSession withCompany(AuthCompany newCompany) => AuthSession(
+    accessToken: accessToken,
+    refreshToken: refreshToken,
+    user: user,
+    company: newCompany,
+    role: role,
   );
 }
 
@@ -295,6 +343,24 @@ class AuthRepository {
     if (stored == null) return null;
     final me = await _client.get('/api/v1/auth/me');
     return _applyServerIdentity(stored, me);
+  }
+
+  /// Saves a changed company (cancelled or reopened) into the saved session,
+  /// so a restart without signal still shows the right state.
+  ///
+  /// Only the company part is rewritten; the tokens are left as they are.
+  /// Writes nothing when the person signed out meanwhile or a different
+  /// company is saved now.
+  Future<void> saveCompany(AuthCompany company) async {
+    final stored = await _readStoredJson();
+    if (stored == null) return;
+    final storedCompany = stored['company'];
+    if (storedCompany is! Map<String, dynamic> ||
+        storedCompany['id'] != company.id) {
+      return;
+    }
+    stored['company'] = company.toJson();
+    await _store.write(jsonEncode(stored));
   }
 
   /// Forgets the session on this device only (no server call).
