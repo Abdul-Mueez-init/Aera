@@ -13,6 +13,7 @@ import { authRouter } from "./modules/auth/auth.routes.js";
 import { companyRouter } from "./modules/companies/company.routes.js";
 import { customerRouter } from "./modules/customers/customer.routes.js";
 import { dashboardRouter } from "./modules/dashboard/dashboard.routes.js";
+import { exportRouter } from "./modules/exports/export.routes.js";
 import {
   equipmentRouter,
   jobEquipmentRouter,
@@ -172,6 +173,7 @@ export function buildApp() {
   app.use("/api/v1/customers", customerRouter);
   app.use("/api/v1/dashboard", dashboardRouter);
   app.use("/api/v1/equipment", equipmentRouter);
+  app.use("/api/v1/exports", exportRouter);
   app.use("/api/v1/jobs", jobRouter);
   app.use("/api/v1/jobs", trackingRouter);
   app.use("/api/v1/jobs", jobEquipmentRouter);
