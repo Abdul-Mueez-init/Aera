@@ -64,6 +64,7 @@ import '../../features/ai/ai_operations_assistant_screen.dart';
 import '../../features/ai/ai_insight_detail_screen.dart';
 import '../../features/settings/notifications_screen.dart';
 import '../../features/settings/profile_settings_screen.dart';
+import '../../features/settings/cancel_account_screen.dart';
 import '../../features/settings/company_settings_screen.dart';
 import '../../features/team/team_screen.dart';
 import '../../features/accounting/accounting_screen.dart';
@@ -367,6 +368,10 @@ final List<RouteBase> _staffRoutes = [
   GoRoute(
     path: '/accounting',
     builder: (context, state) => const AccountingScreen(),
+  ),
+  GoRoute(
+    path: '/cancel-account',
+    builder: (context, state) => const CancelAccountScreen(),
   ),
 
   // Sub-routes for Jobs & Customers Details

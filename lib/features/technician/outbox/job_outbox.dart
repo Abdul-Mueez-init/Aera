@@ -21,7 +21,8 @@ import 'outbox_store.dart';
 ///  * Replay is strictly in queue order. A write submitted while earlier
 ///    writes for the same job are still waiting queues behind them.
 ///  * Network failure stops the replay and keeps everything; 409 in-progress
-///    and 401/408/429/5xx stop it and back off; a deterministic rejection
+///    and 401/408/429/5xx and 403 COMPANY_CANCELLED stop it and back off (a
+///    cancelled company's queued work waits for a reopen); a deterministic rejection
 ///    (including a stored 422, which is a rejection, not a success) marks that
 ///    item failed and replay carries on with the rest.
 ///  * Items older than the server's 7-day key window are never sent again:
@@ -68,7 +69,8 @@ enum OutboxErrorKind {
   /// 409 IDEMPOTENCY_KEY_IN_PROGRESS: an earlier attempt is still running.
   inProgress,
 
-  /// 401/408/429/5xx or anything unknown: not a verdict on the write.
+  /// 401/408/429/5xx, 403 COMPANY_CANCELLED, or anything unknown: not a
+  /// verdict on the write.
   retryLater,
 
   /// The server judged the write itself. Retrying cannot change the answer.
@@ -86,6 +88,13 @@ OutboxErrorKind classifyOutboxError(Object error) {
     if (status >= 200 && status < 300) return OutboxErrorKind.accepted;
     if (status == 409 && error.code == 'IDEMPOTENCY_KEY_IN_PROGRESS') {
       return OutboxErrorKind.inProgress;
+    }
+    // A cancelled company is read-only until the owner reopens it. That says
+    // nothing about the write itself, so queued work waits (back-off) instead
+    // of being failed, and goes out in order after a reopen. Matched by the
+    // server's code only: any other 403 is still a verdict (rejected).
+    if (status == 403 && error.code == 'COMPANY_CANCELLED') {
+      return OutboxErrorKind.retryLater;
     }
     if (status == 401 || status == 408 || status == 429 || status >= 500) {
       return OutboxErrorKind.retryLater;

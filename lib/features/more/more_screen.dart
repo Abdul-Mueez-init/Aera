@@ -4,6 +4,7 @@ import 'package:go_router/go_router.dart';
 import '../auth/data/auth_repository.dart';
 import '../auth/providers/auth_provider.dart';
 import '../accounting/accounting_copy.dart';
+import '../settings/providers/company_cancellation_provider.dart';
 import '../settings/widgets/export_data_tile.dart';
 import '../../core/theme/aera_colors.dart';
 import '../../core/theme/aera_typography.dart';
@@ -17,6 +18,7 @@ class MoreScreen extends ConsumerWidget {
     final user = ref.watch(currentUserProvider);
     final company = ref.watch(currentCompanyProvider);
     final role = ref.watch(currentRoleProvider);
+    final cancelled = ref.watch(companyCancelledProvider);
 
     return Scaffold(
       backgroundColor: AeraColors.canvas,
@@ -197,6 +199,17 @@ class MoreScreen extends ConsumerWidget {
           // Owner only: it is the whole company's data, and the server
           // answers 403 to every other role.
           if (role == 'OWNER') const ExportDataTile(),
+          // Owner only, and gone once the company is cancelled (the banner's
+          // Reopen account button takes over). The route guard and the server
+          // enforce OWNER too.
+          if (role == 'OWNER' && !cancelled)
+            _navItem(
+              context,
+              icon: Icons.cancel_outlined,
+              title: CancellationCopy.cancelTileTitle,
+              subtitle: CancellationCopy.cancelTileSubtitle,
+              route: '/cancel-account',
+            ),
           _navItem(
             context,
             icon: Icons.person,

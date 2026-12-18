@@ -612,6 +612,22 @@ void main() {
     test('signed out goes to Welcome', () {
       expect(_redirect(AuthGate.signedOut, '/accounting'), '/welcome');
     });
+
+    test('Cancel account is OWNER-only', () {
+      expect(
+        _redirect(AuthGate.signedIn, '/cancel-account', role: 'OWNER'),
+        isNull,
+      );
+      expect(
+        _redirect(AuthGate.signedIn, '/cancel-account', role: 'DISPATCHER'),
+        '/dashboard',
+      );
+      expect(
+        _redirect(AuthGate.signedIn, '/cancel-account', role: 'TECHNICIAN'),
+        '/technician-home',
+      );
+      expect(_redirect(AuthGate.signedOut, '/cancel-account'), '/welcome');
+    });
   });
 
   group('helpers', () {

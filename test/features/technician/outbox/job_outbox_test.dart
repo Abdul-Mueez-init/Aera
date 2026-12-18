@@ -313,6 +313,47 @@ void main() {
       }
     });
 
+    test('403 COMPANY_CANCELLED keeps queued work, in order, and it goes out '
+        'after the company is reopened', () async {
+      server.fail = _offline;
+      final outbox = await make();
+      await submit(outbox, 'A', jobId: 'job-1');
+      await submit(outbox, 'B', jobId: 'job-2');
+
+      // The company is cancelled: every write is answered 403.
+      server.fail = (_) => _api(403, 'COMPANY_CANCELLED');
+      await outbox.drain();
+
+      final a = outbox.state.pending.first;
+      expect(a.summary, 'A');
+      expect(outbox.state.pendingCount, 2);
+      expect(outbox.state.failed, isEmpty);
+      expect(server.accepted, isEmpty);
+      expect(a.nextAttemptAt, now.add(outboxBackoff(a.attempts)));
+      // The saved queue still holds both, so a restart loses nothing.
+      expect(store.data['user1_co1'], hasLength(2));
+
+      // Reopened: the same items go out, A before B.
+      now = now.add(outboxBackoff(a.attempts) + const Duration(seconds: 1));
+      server.fail = null;
+      await outbox.drain();
+
+      expect(server.acceptedSummaries, ['A', 'B']);
+      expect(outbox.state.items, isEmpty);
+    });
+
+    test('a 403 with any other code is still a rejection', () async {
+      server.fail = _offline;
+      final outbox = await make();
+      await submit(outbox, 'A');
+
+      server.fail = (_) => _api(403, 'FORBIDDEN');
+      await outbox.drain();
+
+      expect(outbox.state.failed, hasLength(1));
+      expect(outbox.state.pendingCount, 0);
+    });
+
     test('a 2xx whose body could not be read counts as sent', () async {
       server.fail = _offline;
       final outbox = await make();
@@ -495,6 +536,14 @@ void main() {
         OutboxErrorKind.rejected,
       );
       expect(classifyOutboxError(_api(500, 'E')), OutboxErrorKind.retryLater);
+      expect(
+        classifyOutboxError(_api(403, 'COMPANY_CANCELLED')),
+        OutboxErrorKind.retryLater,
+      );
+      expect(
+        classifyOutboxError(_api(403, 'FORBIDDEN')),
+        OutboxErrorKind.rejected,
+      );
       expect(classifyOutboxError(_api(422, 'E')), OutboxErrorKind.rejected);
       expect(classifyOutboxError(StateError('x')), OutboxErrorKind.retryLater);
     });
