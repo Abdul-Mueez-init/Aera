@@ -11,8 +11,10 @@ import 'widgets/portal_contact_tiles.dart';
 ///
 /// Shown when the link or session is dead: deactivated after the job
 /// ended, already opened on another device, expired, or invalid. Whatever
-/// happened, the customer always sees who to contact — the company and
-/// owner/dispatcher contact tiles from the backend's 410 payload.
+/// happened, the message tells the customer to ask their service provider
+/// for a new link. When the backend's 410 payload has a phone number or
+/// email to call, the contact tiles follow; when it has none, there is no
+/// "contact" heading either.
 class PortalClosedScreen extends ConsumerWidget {
   const PortalClosedScreen({super.key});
 
@@ -26,29 +28,33 @@ class PortalClosedScreen extends ConsumerWidget {
     final (icon, title, message) = switch (variant) {
       PortalClosedVariant.alreadyUsed => (
         Icons.devices_outlined,
-        'Link already used',
-        'This link was already opened on another device — '
-            'ask $companyName to send a new one.',
+        'This link was already used',
+        'It was already opened on another device. '
+            'Ask $companyName to send you a new link.',
       ),
       PortalClosedVariant.expired => (
         Icons.schedule_outlined,
-        'Link expired',
-        'This link has expired. Ask $companyName to send a new one '
-            'if you still need access.',
+        'This link has expired',
+        'It is too old to open. Ask $companyName to send you a new link.',
       ),
       PortalClosedVariant.invalid => (
         Icons.link_off_outlined,
-        'Link not valid',
-        'This link isn\'t valid. Check the link $companyName sent you, '
-            'or ask them to send a new one.',
+        "This link doesn't work",
+        'Check that you opened the whole link $companyName sent you. '
+            "If it still doesn't work, ask them to send you a new link.",
       ),
       _ => (
-        Icons.check_circle_outline,
-        'Portal access deactivated',
-        'Your job is done, so your portal access is deactivated. '
-            'If you have any queries, please contact $companyName.',
+        Icons.lock_outline,
+        'This link is no longer active',
+        "Your service details can't be opened with it anymore. "
+            'If you still need them, ask $companyName to send you a new link.',
       ),
     };
+
+    // The heading only appears when there is something under it.
+    final contactToShow = contact != null && portalHasContactTiles(contact)
+        ? contact
+        : null;
 
     return Scaffold(
       backgroundColor: AeraColors.canvas,
@@ -89,17 +95,17 @@ class PortalClosedScreen extends ConsumerWidget {
                       color: AeraColors.inkSoft,
                     ),
                   ),
-                  if (contact != null) ...[
+                  if (contactToShow != null) ...[
                     const SizedBox(height: 24),
                     Text(
-                      'CONTACT ${contact.companyName.toUpperCase()}',
+                      'CONTACT ${contactToShow.companyName.toUpperCase()}',
                       textAlign: TextAlign.center,
                       style: AeraTypography.labelUpper.copyWith(
                         color: AeraColors.inkSoft,
                       ),
                     ),
                     const SizedBox(height: 12),
-                    PortalContactTiles(contact: contact),
+                    PortalContactTiles(contact: contactToShow),
                   ],
                 ],
               ),

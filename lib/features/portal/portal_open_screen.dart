@@ -8,6 +8,7 @@ import '../../core/theme/aera_typography.dart';
 import '../../core/widgets/aera_button.dart';
 import 'data/portal_repository.dart';
 import 'portal_launch_fragment.dart';
+import 'portal_wording.dart';
 import 'providers/portal_provider.dart';
 
 /// The link landing screen (`/open#t=…`, handoff 6.3).
@@ -73,7 +74,7 @@ class _PortalOpenScreenState extends ConsumerState<PortalOpenScreen> {
       backgroundColor: AeraColors.canvas,
       body: SafeArea(
         child: Center(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(32),
             child: _failed
                 ? Column(
@@ -86,7 +87,7 @@ class _PortalOpenScreenState extends ConsumerState<PortalOpenScreen> {
                       ),
                       const SizedBox(height: 16),
                       Text(
-                        'We could not open your link just now.',
+                        portalLoadFailedTitle,
                         textAlign: TextAlign.center,
                         style: AeraTypography.h3.copyWith(
                           fontWeight: FontWeight.w700,
@@ -94,7 +95,7 @@ class _PortalOpenScreenState extends ConsumerState<PortalOpenScreen> {
                       ),
                       const SizedBox(height: 8),
                       Text(
-                        'Check your connection and try again.',
+                        portalLoadFailedBody,
                         textAlign: TextAlign.center,
                         style: AeraTypography.body.copyWith(
                           color: AeraColors.inkSoft,
@@ -114,7 +115,8 @@ class _PortalOpenScreenState extends ConsumerState<PortalOpenScreen> {
                       const CircularProgressIndicator(),
                       const SizedBox(height: 16),
                       Text(
-                        'Opening your service portal…',
+                        portalLoadingMessage,
+                        textAlign: TextAlign.center,
                         style: AeraTypography.body.copyWith(
                           color: AeraColors.inkSoft,
                         ),

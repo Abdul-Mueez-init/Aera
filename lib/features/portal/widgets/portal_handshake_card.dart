@@ -32,23 +32,33 @@ class PortalHandshakeCard extends StatelessWidget {
                 color: AeraColors.accentDeep,
               ),
               const SizedBox(width: 6),
-              Text(
-                'YOUR TECHNICIAN CODE',
-                style: AeraTypography.labelUpper.copyWith(
-                  color: AeraColors.accentDeep,
+              Flexible(
+                child: Text(
+                  'YOUR TECHNICIAN CODE',
+                  textAlign: TextAlign.center,
+                  style: AeraTypography.labelUpper.copyWith(
+                    color: AeraColors.accentDeep,
+                  ),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 12),
-          Text(
-            handshake.code,
-            textAlign: TextAlign.center,
-            style: AeraTypography.display.copyWith(
-              fontSize: 44,
-              letterSpacing: 8,
-              fontWeight: FontWeight.w800,
-              color: AeraColors.accentDeep,
+          // One line, always: the code scales down on a narrow screen or a
+          // large text size instead of clipping or wrapping onto two lines.
+          FittedBox(
+            fit: BoxFit.scaleDown,
+            child: Text(
+              handshake.code,
+              maxLines: 1,
+              softWrap: false,
+              textAlign: TextAlign.center,
+              style: AeraTypography.display.copyWith(
+                fontSize: 44,
+                letterSpacing: 8,
+                fontWeight: FontWeight.w800,
+                color: AeraColors.accentDeep,
+              ),
             ),
           ),
           const SizedBox(height: 12),

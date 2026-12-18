@@ -17,42 +17,47 @@ class PortalLandingScreen extends StatelessWidget {
       backgroundColor: AeraColors.canvas,
       body: SafeArea(
         child: Center(
-          child: Padding(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(32),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 72,
-                  height: 72,
-                  decoration: const BoxDecoration(
-                    color: AeraColors.accentSoft,
-                    shape: BoxShape.circle,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 72,
+                    height: 72,
+                    decoration: const BoxDecoration(
+                      color: AeraColors.accentSoft,
+                      shape: BoxShape.circle,
+                    ),
+                    child: const Icon(
+                      Icons.mail_outlined,
+                      size: 32,
+                      color: AeraColors.accent,
+                    ),
                   ),
-                  child: const Icon(
-                    Icons.mail_outlined,
-                    size: 32,
-                    color: AeraColors.accent,
+                  const SizedBox(height: 20),
+                  Text(
+                    'Open the link your service provider sent you',
+                    textAlign: TextAlign.center,
+                    style: AeraTypography.h2.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 20),
-                Text(
-                  'Open the link your service provider sent you.',
-                  textAlign: TextAlign.center,
-                  style: AeraTypography.h2.copyWith(
-                    fontWeight: FontWeight.w700,
+                  const SizedBox(height: 8),
+                  Text(
+                    'That private link is the only way to see your service '
+                    'details. There is nothing to sign in to here. If you '
+                    "can't find the link, ask your service provider to send "
+                    'it again.',
+                    textAlign: TextAlign.center,
+                    style: AeraTypography.body.copyWith(
+                      color: AeraColors.inkSoft,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  'Your service details live behind that private link — '
-                  'there is nothing to sign in to here.',
-                  textAlign: TextAlign.center,
-                  style: AeraTypography.body.copyWith(
-                    color: AeraColors.inkSoft,
-                  ),
-                ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
