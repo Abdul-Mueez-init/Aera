@@ -19,7 +19,15 @@ import {
   getWorkspaceGrantStatus,
 } from "../portal/portal.grants.js";
 import { sendPortalLink } from "../portal/portal-delivery.service.js";
-import { portalWriteRateLimiter } from "../../common/rateLimit.js";
+import {
+  customerImportRateLimiter,
+  portalWriteRateLimiter,
+} from "../../common/rateLimit.js";
+import {
+  commitCustomerImport,
+  previewCustomerImport,
+} from "./customer-import.service.js";
+import { MAX_IMPORT_CSV_CHARS } from "./customer-import.parser.js";
 
 const router = Router();
 const manageCustomers = ["OWNER", "DISPATCHER"] as const;
@@ -61,6 +69,14 @@ const listSchema = z.object({
 const customerJobsQuerySchema = z.object({
   page: z.coerce.number().int().positive().default(1),
   pageSize: z.coerce.number().int().positive().max(100).default(20),
+});
+
+// The app sends the CSV file's text inside JSON (no multipart upload).
+const importSchema = z.object({
+  csv: z
+    .string()
+    .min(1, "The file is empty")
+    .max(MAX_IMPORT_CSV_CHARS, "The file is too large (1 MB maximum)"),
 });
 
 const portalAccessSchema = z.object({
@@ -110,6 +126,48 @@ router.get(
         companyId: request.auth!.companyId,
         ...parsed.data,
       }),
+    });
+  },
+);
+
+router.post(
+  "/import/preview",
+  requireAuth,
+  requireRole(...manageCustomers),
+  customerImportRateLimiter,
+  async (request, response) => {
+    const parsed = importSchema.safeParse(request.body);
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+
+    response.status(200).json({
+      data: await previewCustomerImport(
+        request.auth!.companyId,
+        parsed.data.csv,
+      ),
+    });
+  },
+);
+
+router.post(
+  "/import/commit",
+  requireAuth,
+  requireRole(...manageCustomers),
+  customerImportRateLimiter,
+  async (request, response) => {
+    const parsed = importSchema.safeParse(request.body);
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+
+    response.status(200).json({
+      data: await commitCustomerImport(
+        request.auth!.companyId,
+        parsed.data.csv,
+      ),
     });
   },
 );

@@ -325,3 +325,27 @@ export const companyCancelRateLimiter = rateLimit({
     );
   },
 });
+
+/**
+ * Customer CSV import (preview and commit share one allowance). Each call
+ * parses up to a 1 MB file and scans the company's customers, so it is bounded
+ * per user. Mounted after requireAuth + requireRole, so a blocked role never
+ * spends anyone's allowance. Not skipped under NODE_ENV=test, so the suite can
+ * prove it; each test user is fresh.
+ */
+export const customerImportRateLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 30,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (request) => request.auth?.userId ?? "unauthenticated",
+  handler: (_request, _response, next) => {
+    next(
+      new AppError(
+        "RATE_LIMITED",
+        "Too many imports. Please wait a few minutes and try again.",
+        429,
+      ),
+    );
+  },
+});
