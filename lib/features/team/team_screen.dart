@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../../core/network/api_response.dart';
 import '../../core/theme/aera_colors.dart';
 import '../../core/theme/aera_typography.dart';
@@ -14,9 +12,16 @@ import '../auth/data/auth_repository.dart';
 import '../auth/providers/auth_provider.dart';
 import '../settings/data/members_repository.dart';
 import 'providers/team_provider.dart';
+import 'widgets/invitation_code_dialog.dart';
 
 String _errorText(Object error) =>
     error is ApiException ? error.message : 'Something went wrong. Try again.';
+
+/// Who an invitation code is for: their name, or their email if no name.
+String _invitationRecipient(Member member) {
+  final name = '${member.user.firstName} ${member.user.lastName}'.trim();
+  return name.isNotEmpty ? name : member.user.email;
+}
 
 /// The company team: owner and dispatcher can view it, only the owner can
 /// invite, change roles, suspend and remove. The server enforces all of it;
@@ -39,8 +44,9 @@ class TeamScreen extends ConsumerWidget {
     await showDialog<void>(
       context: context,
       barrierDismissible: false,
-      builder: (_) => _InvitationCodeDialog(
-        member: member,
+      builder: (_) => InvitationCodeDialog(
+        memberName: _invitationRecipient(member),
+        roleLabel: roleLabel(member.role),
         token: token,
         companyName: company,
       ),
@@ -253,8 +259,9 @@ class _MemberCard extends ConsumerWidget {
           await showDialog<void>(
             context: context,
             barrierDismissible: false,
-            builder: (_) => _InvitationCodeDialog(
-              member: updated,
+            builder: (_) => InvitationCodeDialog(
+              memberName: _invitationRecipient(updated),
+              roleLabel: roleLabel(updated.role),
               token: token,
               companyName: company,
             ),
@@ -526,113 +533,6 @@ class _InviteSheetState extends ConsumerState<_InviteSheet> {
           ],
         ),
       ),
-    );
-  }
-}
-
-/// Shows the one-time invitation code. The server only stores a hash of it,
-/// so it cannot be shown again after this dialog is closed.
-class _InvitationCodeDialog extends StatefulWidget {
-  const _InvitationCodeDialog({
-    required this.member,
-    required this.token,
-    required this.companyName,
-  });
-
-  final Member member;
-  final String token;
-  final String companyName;
-
-  @override
-  State<_InvitationCodeDialog> createState() => _InvitationCodeDialogState();
-}
-
-class _InvitationCodeDialogState extends State<_InvitationCodeDialog> {
-  bool _copied = false;
-
-  String get _message =>
-      "You've been invited to join ${widget.companyName} on Aera as "
-      '${roleLabel(widget.member.role)}.\n\n'
-      '1. Open the Aera app\n'
-      '2. Tap "I have an invitation"\n'
-      '3. Enter this code and choose a password:\n\n'
-      '${widget.token}\n\n'
-      'The code works once and expires in 7 days.';
-
-  Future<void> _copy() async {
-    await Clipboard.setData(ClipboardData(text: widget.token));
-    if (mounted) setState(() => _copied = true);
-  }
-
-  Future<void> _shareWhatsApp() async {
-    final uri = Uri.parse(
-      'https://wa.me/?text=${Uri.encodeComponent(_message)}',
-    );
-    var opened = false;
-    try {
-      opened = await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } catch (_) {
-      opened = false;
-    }
-    if (!opened && mounted) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Could not open WhatsApp')));
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final name =
-        '${widget.member.user.firstName} ${widget.member.user.lastName}'.trim();
-    return AlertDialog(
-      title: const Text('Invitation created'),
-      content: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Send this code to ${name.isNotEmpty ? name : widget.member.user.email}. '
-              "It is shown only once, so copy or share it now.",
-              style: AeraTypography.bodySm,
-            ),
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(12),
-              decoration: BoxDecoration(
-                color: AeraColors.surfaceSubtle,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: AeraColors.line),
-              ),
-              child: SelectableText(
-                widget.token,
-                style: AeraTypography.bodySm.copyWith(
-                  fontFamily: 'monospace',
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-      actions: [
-        TextButton.icon(
-          onPressed: _copy,
-          icon: Icon(_copied ? Icons.check : Icons.copy, size: 18),
-          label: Text(_copied ? 'Copied' : 'Copy'),
-        ),
-        TextButton.icon(
-          onPressed: _shareWhatsApp,
-          icon: const Icon(Icons.send, size: 18),
-          label: const Text('WhatsApp'),
-        ),
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Done'),
-        ),
-      ],
     );
   }
 }

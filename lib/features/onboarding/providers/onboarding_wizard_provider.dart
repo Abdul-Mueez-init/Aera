@@ -21,6 +21,7 @@ class OnboardingWizardState {
     this.customZoneNames = const [],
     this.selectedServices = const [],
     this.teamInvites = const [],
+    this.invitationCodes = const [],
   });
 
   final String name;
@@ -38,6 +39,11 @@ class OnboardingWizardState {
   final List<String> customZoneNames;
   final List<OnboardingService> selectedServices;
   final List<TeamInviteDraft> teamInvites;
+
+  /// One-time invitation codes returned when the wizard invited crew. The
+  /// server keeps only a hash, so this is the owner's only chance to see
+  /// them. Memory only: never write these to storage, logs or error reports.
+  final List<InvitationCodeEntry> invitationCodes;
 
   bool get businessBasicsComplete =>
       name.trim().isNotEmpty &&
@@ -71,6 +77,7 @@ class OnboardingWizardState {
     List<String>? customZoneNames,
     List<OnboardingService>? selectedServices,
     List<TeamInviteDraft>? teamInvites,
+    List<InvitationCodeEntry>? invitationCodes,
   }) {
     return OnboardingWizardState(
       name: name ?? this.name,
@@ -88,6 +95,7 @@ class OnboardingWizardState {
       customZoneNames: customZoneNames ?? this.customZoneNames,
       selectedServices: selectedServices ?? this.selectedServices,
       teamInvites: teamInvites ?? this.teamInvites,
+      invitationCodes: invitationCodes ?? this.invitationCodes,
     );
   }
 }
@@ -104,6 +112,26 @@ class TeamInviteDraft {
   final String firstName;
   final String lastName;
   final String role;
+}
+
+/// A one-time invitation code for someone invited during onboarding.
+///
+/// Deliberately has no `toString`, so the code cannot end up in a log line by
+/// accident.
+class InvitationCodeEntry {
+  const InvitationCodeEntry({
+    required this.name,
+    required this.email,
+    required this.roleLabel,
+    required this.token,
+  });
+
+  final String name;
+  final String email;
+
+  /// Human label, e.g. "Field Technician" or "Dispatcher".
+  final String roleLabel;
+  final String token;
 }
 
 class OnboardingWizardNotifier extends StateNotifier<OnboardingWizardState> {
@@ -171,6 +199,15 @@ class OnboardingWizardNotifier extends StateNotifier<OnboardingWizardState> {
 
   void clearTeamInvites() {
     state = state.copyWith(teamInvites: []);
+  }
+
+  /// Keeps the newest code per email: a re-issued code replaces the old one,
+  /// which stops working on the server.
+  void addInvitationCode(InvitationCodeEntry entry) {
+    final kept = state.invitationCodes
+        .where((e) => e.email.toLowerCase() != entry.email.toLowerCase())
+        .toList();
+    state = state.copyWith(invitationCodes: [...kept, entry]);
   }
 }
 

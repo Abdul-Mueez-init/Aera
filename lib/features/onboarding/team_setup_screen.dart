@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import '../../core/network/api_response.dart';
 import '../../core/theme/aera_colors.dart';
 import '../../core/theme/aera_radii.dart';
 import '../../core/theme/aera_typography.dart';
@@ -10,6 +11,23 @@ import '../../core/widgets/aera_card.dart';
 import '../settings/data/members_repository.dart';
 import 'data/onboarding_repository.dart';
 import 'providers/onboarding_wizard_provider.dart';
+
+/// The server's exact answer for "this company is already onboarded".
+const _onboardingAlreadyCompletedCode = 'ONBOARDING_ALREADY_COMPLETED';
+
+/// True only for that exact error code. Any other 409, or any other error,
+/// is a real failure and must not be treated as "already onboarded".
+@visibleForTesting
+bool isOnboardingAlreadyCompleted(Object error) =>
+    error is ApiException && error.code == _onboardingAlreadyCompletedCode;
+
+String _finishErrorText(Object error) {
+  if (error is ApiException) return error.message;
+  if (error is Exception) {
+    return error.toString().replaceFirst('Exception: ', '');
+  }
+  return 'Could not finish setup. Please try again.';
+}
 
 class TeamSetupScreen extends ConsumerStatefulWidget {
   const TeamSetupScreen({super.key});
@@ -40,25 +58,31 @@ class _TeamSetupScreenState extends ConsumerState<TeamSetupScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 6,
-                      height: 6,
-                      decoration: const BoxDecoration(
-                        color: AeraColors.accent,
-                        shape: BoxShape.circle,
-                      ),
+                Flexible(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 6,
+                          height: 6,
+                          decoration: const BoxDecoration(
+                            color: AeraColors.accent,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          'STEP 04 / 04 • CREW & DISPATCH',
+                          style: AeraTypography.labelUpper.copyWith(
+                            color: AeraColors.accent,
+                            fontSize: 10,
+                          ),
+                        ),
+                      ],
                     ),
-                    const SizedBox(width: 6),
-                    Text(
-                      'STEP 04 / 04 • CREW & DISPATCH',
-                      style: AeraTypography.labelUpper.copyWith(
-                        color: AeraColors.accent,
-                        fontSize: 10,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
                 Container(
                   padding: const EdgeInsets.symmetric(
@@ -494,10 +518,11 @@ class _TeamSetupScreenState extends ConsumerState<TeamSetupScreen> {
     });
     try {
       // First complete onboarding with all wizard data
-      await _completeOnboarding();
+      await _ensureOnboardingCompleted();
 
       // Then send team invites as best-effort
       final membersRepo = ref.read(membersRepositoryProvider);
+      final wizardNotifier = ref.read(onboardingWizardProvider.notifier);
       for (int i = 0; i < _members.length; i++) {
         final member = _members[i];
         if (member.isInvited) continue;
@@ -509,7 +534,7 @@ class _TeamSetupScreenState extends ConsumerState<TeamSetupScreen> {
               'Enter both a first and last name for each invite.',
             );
           }
-          await membersRepo.inviteMember(
+          final invited = await membersRepo.inviteMember(
             InviteMemberInput(
               email: member.contact,
               firstName: nameParts.first,
@@ -519,6 +544,20 @@ class _TeamSetupScreenState extends ConsumerState<TeamSetupScreen> {
                   : 'DISPATCHER',
             ),
           );
+          // The code is shown once, on the final screen. Keep it in wizard
+          // memory only; it is never stored or logged.
+          final code = invited.invitationToken ?? '';
+          final hasCode = code.isNotEmpty;
+          if (hasCode) {
+            wizardNotifier.addInvitationCode(
+              InvitationCodeEntry(
+                name: member.name,
+                email: member.contact,
+                roleLabel: member.role,
+                token: code,
+              ),
+            );
+          }
           if (mounted) {
             setState(() {
               _members[i] = _TeamMember(
@@ -527,6 +566,10 @@ class _TeamSetupScreenState extends ConsumerState<TeamSetupScreen> {
                 initials: member.initials,
                 role: member.role,
                 isInvited: true,
+                invitationError: hasCode
+                    ? null
+                    : 'Invited, but no code came back. Open Team to get a '
+                          'new code for this person.',
               );
             });
           }
@@ -551,11 +594,7 @@ class _TeamSetupScreenState extends ConsumerState<TeamSetupScreen> {
       if (mounted) context.push('/onboarding/complete');
     } catch (e) {
       if (mounted) {
-        setState(
-          () => _errorMessage = e is Exception
-              ? e.toString().replaceFirst('Exception: ', '')
-              : 'Could not finish setup. Please try again.',
-        );
+        setState(() => _errorMessage = _finishErrorText(e));
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
@@ -568,18 +607,25 @@ class _TeamSetupScreenState extends ConsumerState<TeamSetupScreen> {
       _errorMessage = null;
     });
     try {
-      await _completeOnboarding();
+      await _ensureOnboardingCompleted();
       if (mounted) context.push('/onboarding/complete');
     } catch (e) {
       if (mounted) {
-        setState(
-          () => _errorMessage = e is Exception
-              ? e.toString().replaceFirst('Exception: ', '')
-              : 'Could not finish setup. Please try again.',
-        );
+        setState(() => _errorMessage = _finishErrorText(e));
       }
     } finally {
       if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  /// Finishes onboarding, counting "already onboarded" as success so a retry
+  /// (back button, or a dropped connection after the server saved everything)
+  /// moves the owner forward instead of showing an error.
+  Future<void> _ensureOnboardingCompleted() async {
+    try {
+      await _completeOnboarding();
+    } on ApiException catch (e) {
+      if (!isOnboardingAlreadyCompleted(e)) rethrow;
     }
   }
 

@@ -13,6 +13,7 @@ import '../customers/providers/customers_provider.dart';
 import 'data/jobs_repository.dart';
 import 'providers/jobs_provider.dart';
 import 'widgets/callback_job_picker.dart';
+import 'widgets/service_address_field.dart';
 
 const _priorityOptions = <String, String>{
   'Urgent': 'URGENT',
@@ -243,70 +244,10 @@ class _CreateJobScreenState extends ConsumerState<CreateJobScreen> {
                   ),
                   if (customerId != null) ...[
                     const SizedBox(height: 12),
-                    Consumer(
-                      builder: (context, ref, _) {
-                        final detailAsync = ref.watch(
-                          customerDetailProvider(customerId),
-                        );
-                        return detailAsync.when(
-                          loading: () => const Padding(
-                            padding: EdgeInsets.symmetric(vertical: 8),
-                            child: SizedBox(
-                              height: 16,
-                              width: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                          ),
-                          error: (error, _) => Text(
-                            error is ApiException
-                                ? error.message
-                                : 'Could not load addresses',
-                            style: AeraTypography.bodySm.copyWith(
-                              color: AeraColors.danger,
-                            ),
-                          ),
-                          data: (customer) {
-                            if (customer.serviceAddresses.isEmpty) {
-                              return Text(
-                                'This customer has no address on file yet',
-                                style: AeraTypography.bodySm,
-                              );
-                            }
-                            return DropdownButtonFormField<String>(
-                              initialValue: _addressId,
-                              isExpanded: true,
-                              decoration: InputDecoration(
-                                filled: true,
-                                fillColor: AeraColors.surface,
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 14,
-                                  vertical: 10,
-                                ),
-                                border: OutlineInputBorder(
-                                  borderRadius: AeraRadii.borderMd,
-                                  borderSide: const BorderSide(
-                                    color: AeraColors.line,
-                                  ),
-                                ),
-                                hintText: 'Select a service address',
-                              ),
-                              items: customer.serviceAddresses
-                                  .map(
-                                    (a) => DropdownMenuItem(
-                                      value: a.id,
-                                      child: Text(
-                                        '${a.label} · ${a.formatted}',
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                    ),
-                                  )
-                                  .toList(),
-                              onChanged: (value) =>
-                                  setState(() => _addressId = value),
-                            );
-                          },
-                        );
-                      },
+                    ServiceAddressField(
+                      customerId: customerId,
+                      selectedAddressId: _addressId,
+                      onChanged: (value) => setState(() => _addressId = value),
                     ),
                   ],
                 ],
