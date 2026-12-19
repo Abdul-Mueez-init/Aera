@@ -5,7 +5,9 @@ import '../../core/network/api_response.dart';
 import '../../core/theme/aera_colors.dart';
 import '../../core/theme/aera_radii.dart';
 import '../../core/theme/aera_typography.dart';
+import '../../core/widgets/aera_button.dart';
 import '../../core/widgets/aera_card.dart';
+import '../auth/providers/auth_provider.dart';
 import 'data/customers_repository.dart';
 import 'providers/customers_provider.dart';
 
@@ -48,6 +50,12 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
   @override
   Widget build(BuildContext context) {
     final customersAsync = ref.watch(customersListProvider);
+    // Importing writes customers: owners and dispatchers only, and never
+    // while the company is cancelled (read-only). The server enforces both.
+    final role = ref.watch(currentRoleProvider);
+    final canImport =
+        (role == 'OWNER' || role == 'DISPATCHER') &&
+        !ref.watch(companyCancelledProvider);
 
     return Scaffold(
       backgroundColor: AeraColors.canvas,
@@ -168,6 +176,15 @@ class _CustomersScreenState extends ConsumerState<CustomersScreen> {
                     ),
                   ],
                 ),
+                if (canImport) ...[
+                  const SizedBox(height: 12),
+                  AeraButton(
+                    text: 'Import customers from a file',
+                    variant: AeraButtonVariant.outline,
+                    icon: const Icon(Icons.upload_file, size: 18),
+                    onPressed: () => context.push('/import-customers'),
+                  ),
+                ],
                 const SizedBox(height: 12),
                 Container(
                   decoration: BoxDecoration(

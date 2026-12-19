@@ -35,6 +35,7 @@ import '../../features/customers/customer_detail_screen.dart';
 import '../../features/customers/edit_customer_screen.dart';
 
 import '../../features/customers/create_customer_screen.dart';
+import '../../features/customers/customer_import_screen.dart';
 import '../../features/jobs/create_job_screen.dart';
 import '../../features/jobs/schedule_job_screen.dart';
 import '../../features/requests/requests_screen.dart';
@@ -234,6 +235,10 @@ final List<RouteBase> _staffRoutes = [
   GoRoute(
     path: '/create-customer',
     builder: (context, state) => const CreateCustomerScreen(),
+  ),
+  GoRoute(
+    path: '/import-customers',
+    builder: (context, state) => const CustomerImportScreen(),
   ),
   GoRoute(
     path: '/create-job',
