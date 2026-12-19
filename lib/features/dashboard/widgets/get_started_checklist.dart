@@ -8,8 +8,11 @@ import '../../auth/providers/auth_provider.dart';
 import '../providers/get_started_provider.dart';
 
 /// "Get started" card for a new company. Shows only real progress and
-/// disappears once every step is done. It is silent while loading and on
+/// disappears once every core step is done. It is silent while loading and on
 /// error: it is a nicety, never a reason to show an error on the dashboard.
+///
+/// Below the core steps sit optional shortcuts (prices, accounting). They have
+/// no done state, are not counted, and never keep the card on screen.
 class GetStartedChecklist extends ConsumerWidget {
   const GetStartedChecklist({super.key});
 
@@ -17,11 +20,15 @@ class GetStartedChecklist extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final role = ref.watch(currentRoleProvider);
     final isOwner = role == 'OWNER';
+    final isDispatcher = role == 'DISPATCHER';
+    final cancelled = ref.watch(companyCancelledProvider);
     final progress = ref.watch(getStartedProvider).valueOrNull;
 
-    // Hide while loading, once complete, and when a probe failed
-    // (unknown): never present a failed check as "not started".
-    if (progress == null ||
+    // Hide while loading, once complete, when a probe failed (unknown:
+    // never present a failed check as "not started"), and for a cancelled
+    // (read-only) company, which cannot add anything.
+    if (cancelled ||
+        progress == null ||
         progress.isUnknown ||
         progress.isComplete(needsTechnician: isOwner)) {
       return const SizedBox.shrink();
@@ -36,9 +43,10 @@ class GetStartedChecklist extends ConsumerWidget {
 
     final steps = <_Step>[
       _Step(
-        title: 'Add your first customer',
+        title: 'Add or import your customers',
         done: progress.hasCustomer ?? false,
-        onTap: () => open('/create-customer'),
+        // The Customers tab has the Add button and the Import button.
+        onTap: () => context.go('/customers'),
       ),
       _Step(
         title: 'Create your first job',
@@ -53,6 +61,24 @@ class GetStartedChecklist extends ConsumerWidget {
         ),
     ];
     final doneCount = steps.where((s) => s.done).length;
+
+    // Optional shortcuts, shown only to roles that may open the screen:
+    // the pricebook is owner/dispatcher, accounting is OWNER-only (the route
+    // guard would turn anyone else away).
+    final optionalRows = <_OptionalRow>[
+      if (isOwner || isDispatcher)
+        _OptionalRow(
+          title: 'Check your prices',
+          icon: Icons.sell_outlined,
+          onTap: () => context.push<void>('/pricebook'),
+        ),
+      if (isOwner)
+        _OptionalRow(
+          title: 'Connect QuickBooks or Xero (optional)',
+          icon: Icons.sync_alt,
+          onTap: () => context.push<void>('/accounting'),
+        ),
+    ];
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
@@ -86,6 +112,10 @@ class GetStartedChecklist extends ConsumerWidget {
             ),
             const SizedBox(height: 8),
             for (final step in steps) _StepRow(step: step),
+            if (optionalRows.isNotEmpty) ...[
+              const Divider(height: 16, color: AeraColors.line),
+              for (final row in optionalRows) _OptionalRowTile(row: row),
+            ],
           ],
         ),
       ),
@@ -101,6 +131,21 @@ class _Step {
   final VoidCallback onTap;
 }
 
+/// Smallest comfortable touch target (gloves, one hand).
+const double _kMinRowHeight = 48;
+
+class _OptionalRow {
+  const _OptionalRow({
+    required this.title,
+    required this.icon,
+    required this.onTap,
+  });
+
+  final String title;
+  final IconData icon;
+  final VoidCallback onTap;
+}
+
 class _StepRow extends StatelessWidget {
   const _StepRow({required this.step});
 
@@ -110,33 +155,77 @@ class _StepRow extends StatelessWidget {
   Widget build(BuildContext context) {
     return InkWell(
       onTap: step.done ? null : step.onTap,
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        child: Row(
-          children: [
-            Icon(
-              step.done ? Icons.check_circle : Icons.radio_button_unchecked,
-              size: 22,
-              color: step.done ? AeraColors.success : AeraColors.outline,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                step.title,
-                style: AeraTypography.bodySm.copyWith(
-                  fontWeight: FontWeight.w600,
-                  decoration: step.done ? TextDecoration.lineThrough : null,
-                  color: step.done ? AeraColors.outline : AeraColors.ink,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: _kMinRowHeight),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(
+            children: [
+              Icon(
+                step.done ? Icons.check_circle : Icons.radio_button_unchecked,
+                size: 22,
+                color: step.done ? AeraColors.success : AeraColors.outline,
+                semanticLabel: step.done ? 'Done' : 'Not done',
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  step.title,
+                  style: AeraTypography.bodySm.copyWith(
+                    fontWeight: FontWeight.w600,
+                    decoration: step.done ? TextDecoration.lineThrough : null,
+                    color: step.done ? AeraColors.outline : AeraColors.ink,
+                  ),
                 ),
               ),
-            ),
-            if (!step.done)
+              if (!step.done)
+                const Icon(
+                  Icons.chevron_right,
+                  size: 20,
+                  color: AeraColors.outline,
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// An optional shortcut: always tappable, never ticked.
+class _OptionalRowTile extends StatelessWidget {
+  const _OptionalRowTile({required this.row});
+
+  final _OptionalRow row;
+
+  @override
+  Widget build(BuildContext context) {
+    return InkWell(
+      onTap: row.onTap,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: _kMinRowHeight),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Row(
+            children: [
+              Icon(row.icon, size: 22, color: AeraColors.accent),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Text(
+                  row.title,
+                  style: AeraTypography.bodySm.copyWith(
+                    fontWeight: FontWeight.w600,
+                    color: AeraColors.ink,
+                  ),
+                ),
+              ),
               const Icon(
                 Icons.chevron_right,
                 size: 20,
                 color: AeraColors.outline,
               ),
-          ],
+            ],
+          ),
         ),
       ),
     );
