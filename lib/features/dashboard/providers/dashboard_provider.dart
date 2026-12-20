@@ -54,3 +54,18 @@ final ownerSummaryProvider = FutureProvider.autoDispose
       final repo = ref.watch(dashboardRepositoryProvider);
       return repo.getOwnerSummary(days: days);
     });
+
+/// Period chosen on the AI proof screen. Auto-disposed: it resets to 30 days
+/// whenever the screen is closed.
+final agentProofDaysProvider = StateProvider.autoDispose<int>((ref) => 30);
+
+/// OWNER only — only the proof screen watches this. Keyed by period, and it
+/// watches the active company id so it refetches after a session change.
+final agentProofProvider = FutureProvider.autoDispose.family<AgentProof, int>((
+  ref,
+  days,
+) async {
+  ref.watch(currentCompanyProvider.select((c) => c?.id));
+  final repo = ref.watch(dashboardRepositoryProvider);
+  return repo.getAgentProof(days: days);
+});

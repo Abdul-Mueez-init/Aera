@@ -347,6 +347,88 @@ class OwnerSummary {
   }
 }
 
+/// How many requests the AI took, split by the urgency level it reported.
+class AgentProofTriage {
+  const AgentProofTriage({
+    required this.safety,
+    required this.urgent,
+    required this.normal,
+    required this.notRecorded,
+  });
+
+  final int safety;
+  final int urgent;
+  final int normal;
+
+  /// Requests taken before the urgency level was recorded. Never guessed.
+  final int notRecorded;
+
+  factory AgentProofTriage.fromJson(Map<String, dynamic> json) =>
+      AgentProofTriage(
+        safety: json['safety'] as int? ?? 0,
+        urgent: json['urgent'] as int? ?? 0,
+        normal: json['normal'] as int? ?? 0,
+        notRecorded: json['notRecorded'] as int? ?? 0,
+      );
+}
+
+/// `GET /api/v1/reports/agent-proof` (OWNER only): what the AI voice agent
+/// did for this shop, from the shop's own records only.
+class AgentProof {
+  const AgentProof({
+    required this.days,
+    required this.currency,
+    required this.hasEverTakenRequest,
+    required this.requestsTakenByAi,
+    required this.byTriage,
+    required this.requestsConverted,
+    required this.jobsCompleted,
+    required this.collectedMinor,
+    required this.paymentsCount,
+    required this.excludedOtherCurrencyCount,
+  });
+
+  final int days;
+  final String currency;
+
+  /// True once the AI has ever taken a request for this shop.
+  final bool hasEverTakenRequest;
+
+  /// Requests the AI wrote down. This is NOT a count of calls: Aera only
+  /// records the calls that ended in a request.
+  final int requestsTakenByAi;
+  final AgentProofTriage byTriage;
+
+  /// Of those requests, how many became a job that was not cancelled.
+  final int requestsConverted;
+  final int jobsCompleted;
+
+  /// Net money collected so far on jobs from those requests.
+  final String collectedMinor;
+  final int paymentsCount;
+  final int excludedOtherCurrencyCount;
+
+  factory AgentProof.fromJson(Map<String, dynamic> json) {
+    final period = json['period'] as Map<String, dynamic>? ?? const {};
+    final collected = json['collected'] as Map<String, dynamic>? ?? const {};
+    return AgentProof(
+      days: period['days'] as int? ?? 30,
+      currency: json['currency'] as String? ?? '',
+      hasEverTakenRequest: json['hasEverTakenRequest'] as bool? ?? false,
+      requestsTakenByAi: json['requestsTakenByAi'] as int? ?? 0,
+      byTriage: AgentProofTriage.fromJson(
+        json['byTriage'] as Map<String, dynamic>? ?? const {},
+      ),
+      requestsConverted: json['requestsConverted'] as int? ?? 0,
+      jobsCompleted: json['jobsCompleted'] as int? ?? 0,
+      collectedMinor: collected['amountMinor']?.toString() ?? '0',
+      paymentsCount: collected['paymentsCount'] as int? ?? 0,
+      excludedOtherCurrencyCount:
+          collected['excludedOtherCurrencyCount'] as int? ?? 0,
+    );
+  }
+}
+
 class DashboardRepository {
   DashboardRepository(this._client);
 
@@ -378,5 +460,14 @@ class DashboardRepository {
       queryParameters: {'days': days.toString()},
     );
     return OwnerSummary.fromJson(res as Map<String, dynamic>);
+  }
+
+  /// OWNER only, like [getOwnerSummary]; [days] must be on the same allowlist.
+  Future<AgentProof> getAgentProof({int days = 30}) async {
+    final res = await _client.get(
+      '/api/v1/reports/agent-proof',
+      queryParameters: {'days': days.toString()},
+    );
+    return AgentProof.fromJson(res as Map<String, dynamic>);
   }
 }

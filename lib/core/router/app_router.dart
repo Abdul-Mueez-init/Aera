@@ -69,6 +69,7 @@ import '../../features/settings/cancel_account_screen.dart';
 import '../../features/settings/company_settings_screen.dart';
 import '../../features/team/team_screen.dart';
 import '../../features/accounting/accounting_screen.dart';
+import '../../features/dashboard/agent_proof_screen.dart';
 import '../../features/more/more_screen.dart';
 import '../../features/pricebook/pricebook_screen.dart';
 import '../../features/support/support_screen.dart';
@@ -374,6 +375,12 @@ final List<RouteBase> _staffRoutes = [
   GoRoute(
     path: '/accounting',
     builder: (context, state) => const AccountingScreen(),
+  ),
+  // Owner only (the guard and the server both enforce it); it only reads, so
+  // it stays open while the company is cancelled.
+  GoRoute(
+    path: '/agent-proof',
+    builder: (context, state) => const AgentProofScreen(),
   ),
   // Every role, and still open while the company is cancelled: it only reads.
   GoRoute(

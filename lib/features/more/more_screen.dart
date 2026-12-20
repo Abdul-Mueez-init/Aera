@@ -155,6 +155,16 @@ class MoreScreen extends ConsumerWidget {
 
           // Section 2: AI
           _sectionHeader('INTELLIGENCE'),
+          // Owner only: it shows money collected, and the server answers 403 to
+          // every other role. Kept while the company is cancelled (read-only).
+          if (role == 'OWNER')
+            _navItem(
+              context,
+              icon: Icons.phone_in_talk_outlined,
+              title: 'What your AI took',
+              subtitle: 'Requests your AI wrote down, and what came of them',
+              route: '/agent-proof',
+            ),
           _navItem(
             context,
             icon: Icons.auto_awesome,

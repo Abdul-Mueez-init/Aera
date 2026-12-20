@@ -30,7 +30,7 @@ interface TechnicianTotals {
  * `days` company-local calendar days ending today: from local midnight of the
  * first day up to now. `days = 1` is "today so far".
  */
-function reportPeriod(days: number, timezone: string) {
+export function reportPeriod(days: number, timezone: string) {
   const to = new Date();
   const today = todayInTimezone(timezone, to);
   // Calendar arithmetic on the date string, so DST cannot shift the day.

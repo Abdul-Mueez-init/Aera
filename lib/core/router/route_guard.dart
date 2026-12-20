@@ -77,7 +77,11 @@ const Set<String> _managerOnlyExact = {
 /// Routes only the OWNER may open. Dispatchers are sent home; technicians are
 /// already kept out by the allow-list above. The server enforces OWNER on
 /// every call behind these screens as well.
-const Set<String> _ownerOnlyExact = {'/accounting', '/cancel-account'};
+const Set<String> _ownerOnlyExact = {
+  '/accounting',
+  '/cancel-account',
+  '/agent-proof',
+};
 
 const List<String> _technicianPrefixes = [
   '/technician/', // job brief, en route, work, evidence, complete
