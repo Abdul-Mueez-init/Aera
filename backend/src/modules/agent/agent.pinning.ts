@@ -25,7 +25,9 @@ export function agentTargetNotFound(): AppError {
   return new AppError("RESOURCE_NOT_FOUND", "Not found", 404);
 }
 
-function pinDialledNumber(source: "query" | "body") {
+type PinSource = "query" | "body" | "retell-call";
+
+function pinDialledNumber(source: PinSource) {
   return (request: Request, _response: Response, next: NextFunction): void =>
     pin(request, next, source);
 }
@@ -34,12 +36,14 @@ function pinDialledNumber(source: "query" | "body") {
 export const requireDialledNumber = pinDialledNumber("query");
 /** Write endpoints: the number arrives as `dialledNumber` in the JSON body. */
 export const requireDialledNumberInBody = pinDialledNumber("body");
+/**
+ * The Retell adapter: the number is the platform's `call.to_number`, never a
+ * value the model supplied. Everything after reading it is the same pin.
+ */
+export const requireDialledNumberFromRetellCall =
+  pinDialledNumber("retell-call");
 
-function pin(
-  request: Request,
-  next: NextFunction,
-  source: "query" | "body",
-): void {
+function pin(request: Request, next: NextFunction, source: PinSource): void {
   const agent = request.agent;
   if (!agent) {
     // requireAgent must run first. Fail closed if the wiring is ever wrong.
@@ -49,13 +53,19 @@ function pin(
     return;
   }
 
+  const label = source === "retell-call" ? "call.to_number" : "dialledNumber";
   const raw: unknown =
     source === "query"
       ? request.query.dialledNumber
-      : (request.body as { dialledNumber?: unknown } | undefined)
-          ?.dialledNumber;
+      : source === "body"
+        ? (request.body as { dialledNumber?: unknown } | undefined)
+            ?.dialledNumber
+        : (
+            (request.body as { call?: unknown } | undefined)?.call as
+              { to_number?: unknown } | null | undefined
+          )?.to_number;
   if (typeof raw !== "string" || raw.trim() === "") {
-    next(new AppError("VALIDATION_FAILED", "dialledNumber is required", 422));
+    next(new AppError("VALIDATION_FAILED", `${label} is required`, 422));
     return;
   }
   const dialled = normalizeE164(raw);
@@ -63,7 +73,9 @@ function pin(
     next(
       new AppError(
         "VALIDATION_FAILED",
-        "dialledNumber must be in E.164 format, for example +15551234567 (in a URL query, percent-encode the + as %2B)",
+        source === "retell-call"
+          ? `${label} must be in E.164 format, for example +15551234567`
+          : `${label} must be in E.164 format, for example +15551234567 (in a URL query, percent-encode the + as %2B)`,
         422,
       ),
     );

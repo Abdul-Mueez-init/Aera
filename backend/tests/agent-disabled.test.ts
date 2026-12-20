@@ -73,6 +73,19 @@ describe("agent API disabled", () => {
     expect(keyedPost.status).toBe(404);
     expect(keyedPost.body).toEqual(anonymousPost.body);
 
+    // So is the Retell adapter.
+    const anonymousRetell = await request(app)
+      .post("/api/v1/agent/retell/requests")
+      .send({});
+    expect(anonymousRetell.status).toBe(404);
+    expect(anonymousRetell.body.error.code).toBe("NOT_FOUND");
+    const keyedRetell = await request(app)
+      .post("/api/v1/agent/retell/requests")
+      .set("Authorization", `Bearer ${credential.key}`)
+      .send({});
+    expect(keyedRetell.status).toBe(404);
+    expect(keyedRetell.body).toEqual(anonymousRetell.body);
+
     const health = await request(app).get("/api/v1/health");
     expect(health.status).toBe(200);
   });

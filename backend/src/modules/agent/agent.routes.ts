@@ -10,7 +10,6 @@
  */
 import { Router } from "express";
 import { z } from "zod";
-import { AppError } from "../../common/errors.js";
 import { logger } from "../../common/logger.js";
 import {
   agentPreAuthRateLimiter,
@@ -18,15 +17,24 @@ import {
   agentWriteRateLimiter,
 } from "../../common/rateLimit.js";
 import { requireAgent } from "./agent.auth.js";
-import { normalizeE164 } from "./agent.credentials.js";
 import {
   requireDialledNumber,
   requireDialledNumberInBody,
 } from "./agent.pinning.js";
+import { retellRouter } from "./agent.retell.js";
+import {
+  addressSchema,
+  callerEmail,
+  callerNameShape,
+  e164Phone,
+  issueSchema,
+  preferredWindowSchema,
+  unitSchema,
+  validationFailed,
+} from "./agent.schemas.js";
 import { createAgentRequest } from "./agent.write.service.js";
 import {
   AGENT_MAX_DURATION_MINUTES,
-  AGENT_MAX_RANGE_DAYS,
   AGENT_MIN_DURATION_MINUTES,
   getAgentAvailability,
   getAgentCompany,
@@ -49,86 +57,22 @@ const availabilityQuerySchema = z.strictObject({
 
 const companyQuerySchema = z.strictObject({ dialledNumber: z.string() });
 
-/** Optional text: trimmed, and an empty string counts as "not given". */
-const optionalText = (max: number) =>
-  z
-    .string()
-    .trim()
-    .max(max)
-    .optional()
-    .transform((value) => value || undefined);
-
-const e164Phone = z.string().transform((value, context) => {
-  const normalized = normalizeE164(value);
-  if (normalized === null) {
-    context.addIssue({
-      code: "custom",
-      message: "must be in E.164 format, for example +15551234567",
-    });
-    return z.NEVER;
-  }
-  return normalized;
-});
-
 // strictObject all the way down: an unknown key anywhere - above all priority,
-// price or budget, which the agent may not set - is a 422, never ignored.
+// price or budget, which the agent may not set - is a 422, never ignored. The
+// pieces are shared with the Retell adapter in agent.schemas.ts.
 const createRequestBodySchema = z.strictObject({
   dialledNumber: z.string(),
   callId: z.string().trim().min(1).max(128).optional(),
   caller: z.strictObject({
-    firstName: z.string().trim().min(1).max(80),
-    lastName: z.string().trim().min(1).max(80),
+    ...callerNameShape,
     phone: e164Phone,
-    email: z.email().max(200).optional(),
+    email: callerEmail,
   }),
-  address: z.strictObject({
-    line1: z.string().trim().min(1).max(200),
-    line2: optionalText(200),
-    city: z.string().trim().min(1).max(100),
-    region: optionalText(100),
-    postalCode: optionalText(20),
-    countryCode: z
-      .string()
-      .trim()
-      .regex(/^[A-Za-z]{2}$/, "must be a 2-letter country code")
-      .transform((value) => value.toUpperCase()),
-  }),
-  issue: z.strictObject({
-    summary: z.string().trim().min(1).max(160),
-    description: z.string().trim().min(1).max(4000),
-    category: z.string().trim().min(1).max(120),
-  }),
-  preferredWindow: z
-    .strictObject({
-      startsAt: z.iso.datetime({ offset: true }),
-      endsAt: z.iso.datetime({ offset: true }),
-    })
-    .refine(
-      (window) =>
-        Date.parse(window.endsAt) > Date.parse(window.startsAt) &&
-        Date.parse(window.endsAt) - Date.parse(window.startsAt) <=
-          AGENT_MAX_RANGE_DAYS * 24 * 60 * 60 * 1000,
-      `endsAt must be after startsAt, within ${AGENT_MAX_RANGE_DAYS} days`,
-    )
-    .optional(),
-  unit: z
-    .strictObject({
-      type: optionalText(120),
-      make: optionalText(120),
-      model: optionalText(120),
-    })
-    .optional(),
+  address: addressSchema,
+  issue: issueSchema,
+  preferredWindow: preferredWindowSchema.optional(),
+  unit: unitSchema.optional(),
 });
-
-function validationFailed(error: z.ZodError): AppError {
-  return new AppError(
-    "VALIDATION_FAILED",
-    error.issues
-      .map((issue) => `${issue.path.join(".") || "query"}: ${issue.message}`)
-      .join(", "),
-    422,
-  );
-}
 
 router.use(agentPreAuthRateLimiter);
 router.use(requireAgent);
@@ -221,5 +165,9 @@ router.post(
     response.status(data.replayed ? 200 : 201).json({ data });
   },
 );
+
+// Phase 3.2: the Retell envelope adapter. Behind the same middleware above
+// (IP limiter, key, no-store); the contract of every route above is unchanged.
+router.use("/retell", retellRouter);
 
 export { router as agentRouter };
