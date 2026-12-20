@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:http/http.dart' as http;
 
 import '../../core/network/api_response.dart';
+import '../support/support_copy.dart';
 import 'data/accounting_repository.dart';
 
 /// What the owner was doing when something went wrong.
@@ -190,7 +191,7 @@ class AccountingCopy {
       if (error.code == 'ACCOUNTING_NOT_CONFIGURED' ||
           (action == AccountingAction.connect && error.statusCode == 503)) {
         return "Connecting ${provider.label} isn't set up for your account "
-            'yet. Please contact Aera support.';
+            'yet. Please email ${SupportCopy.email}.';
       }
       switch (error.code) {
         case 'ACCOUNTING_SYNC_RUN_IN_PROGRESS':

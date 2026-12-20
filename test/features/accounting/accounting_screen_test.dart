@@ -454,7 +454,7 @@ void main() {
       expect(
         find.text(
           "Connecting QuickBooks isn't set up for your account yet. "
-          'Please contact Aera support.',
+          'Please email abdulmueez454@gmail.com.',
         ),
         findsOneWidget,
       );

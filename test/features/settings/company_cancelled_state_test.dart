@@ -18,7 +18,8 @@ const String _body =
 const String _reopenButton = 'Reopen account';
 const String _windowEndedSentence =
     'The 30 days to reopen this account on your own have passed. '
-    'Contact Aera support and we will reopen it. Your data is kept.';
+    'Email abdulmueez454@gmail.com and we will reopen it. '
+    'Your data is kept. You can also find this under More, then Support.';
 const String _reopenFailedSentence =
     "We couldn't reopen your account. Check your connection, then try again.";
 const String _rawServerText = 'RAW SERVER TEXT should never be shown';
@@ -389,6 +390,13 @@ void main() {
       await _flush(tester);
 
       expect(find.text(_windowEndedSentence), findsOneWidget);
+      // It points somewhere real: the support address, and where to find it.
+      expect(
+        find.textContaining('abdulmueez454@gmail.com'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('then Support'), findsOneWidget);
+      expect(find.textContaining('Contact Aera support'), findsNothing);
       expect(find.textContaining('REACTIVATION_WINDOW_ENDED'), findsNothing);
       expect(find.textContaining('RAW SERVER TEXT'), findsNothing);
       expect(find.text(_title), findsOneWidget);

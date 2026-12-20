@@ -66,6 +66,7 @@ const Set<String> _technicianExact = {
   '/technician-home',
   '/profile-settings',
   '/notifications',
+  '/support',
 };
 
 const Set<String> _managerOnlyExact = {

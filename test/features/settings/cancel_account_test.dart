@@ -288,7 +288,10 @@ void main() {
         findsOneWidget,
       );
       expect(
-        find.text('After 30 days, Aera support can reopen it for you.'),
+        find.text(
+          'After 30 days, email abdulmueez454@gmail.com and we can '
+          'reopen it for you.',
+        ),
         findsOneWidget,
       );
       expect(find.text(_exportReminder), findsOneWidget);

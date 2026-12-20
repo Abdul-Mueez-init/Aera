@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/network/api_response.dart';
 import '../../auth/providers/auth_provider.dart';
+import '../../support/support_copy.dart';
 
 /// Every word the person sees about a cancelled (read-only) account, in one
 /// place. Server messages are never shown: errors are mapped by code to the
@@ -20,7 +21,8 @@ class CancellationCopy {
   static const String reopenButton = 'Reopen account';
   static const String windowEnded =
       'The 30 days to reopen this account on your own have passed. '
-      'Contact Aera support and we will reopen it. Your data is kept.';
+      'Email ${SupportCopy.email} and we will reopen it. '
+      'Your data is kept. ${SupportCopy.whereToFind}';
   static const String reopenFailed =
       "We couldn't reopen your account. "
       'Check your connection, then try again.';
@@ -51,7 +53,8 @@ class CancellationCopy {
     'All your data is kept. Nothing is deleted.',
     'You and your team can still sign in, look at everything and export.',
     'You can reopen the account yourself within 30 days.',
-    'After 30 days, Aera support can reopen it for you.',
+    'After 30 days, email ${SupportCopy.email} and we can reopen it '
+        'for you.',
   ];
   static const String exportReminder =
       'Want a copy of your data? Export it before you cancel.';

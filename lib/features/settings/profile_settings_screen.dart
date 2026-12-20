@@ -5,6 +5,7 @@ import '../../core/theme/aera_colors.dart';
 import '../../core/theme/aera_typography.dart';
 import '../../core/widgets/aera_card.dart';
 import '../auth/providers/auth_provider.dart';
+import '../support/support_copy.dart';
 
 class ProfileSettingsScreen extends ConsumerStatefulWidget {
   const ProfileSettingsScreen({super.key});
@@ -301,6 +302,52 @@ class _ProfileSettingsScreenState extends ConsumerState<ProfileSettingsScreen> {
               ),
             ),
           ),
+          // Technicians cannot open More (the router sends them home), so
+          // this is where they reach Support. Everyone else has it in More.
+          if (role == 'TECHNICIAN') ...[
+            const SizedBox(height: 12),
+            InkWell(
+              onTap: () => context.push('/support'),
+              borderRadius: BorderRadius.circular(12),
+              child: AeraCard(
+                padding: const EdgeInsets.all(14),
+                child: Row(
+                  children: [
+                    const Icon(
+                      Icons.support_agent,
+                      color: AeraColors.accent,
+                      size: 22,
+                    ),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            SupportCopy.screenTitle,
+                            style: AeraTypography.body.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          Text(
+                            SupportCopy.tileSubtitle,
+                            style: AeraTypography.label.copyWith(
+                              color: AeraColors.outline,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Icon(
+                      Icons.arrow_forward_ios,
+                      color: AeraColors.outline,
+                      size: 14,
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 24),
 
           // Sign Out Action

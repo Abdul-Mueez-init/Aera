@@ -6,6 +6,7 @@ import '../auth/providers/auth_provider.dart';
 import '../accounting/accounting_copy.dart';
 import '../settings/providers/company_cancellation_provider.dart';
 import '../settings/widgets/export_data_tile.dart';
+import '../support/support_copy.dart';
 import '../../core/theme/aera_colors.dart';
 import '../../core/theme/aera_typography.dart';
 import '../../core/widgets/aera_card.dart';
@@ -210,6 +211,15 @@ class MoreScreen extends ConsumerWidget {
               subtitle: CancellationCopy.cancelTileSubtitle,
               route: '/cancel-account',
             ),
+          // Every role, and kept while the company is cancelled: a cancelled
+          // owner needs it to ask for the account to be reopened.
+          _navItem(
+            context,
+            icon: Icons.support_agent,
+            title: SupportCopy.screenTitle,
+            subtitle: SupportCopy.tileSubtitle,
+            route: '/support',
+          ),
           _navItem(
             context,
             icon: Icons.person,

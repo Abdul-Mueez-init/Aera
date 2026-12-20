@@ -71,6 +71,7 @@ import '../../features/team/team_screen.dart';
 import '../../features/accounting/accounting_screen.dart';
 import '../../features/more/more_screen.dart';
 import '../../features/pricebook/pricebook_screen.dart';
+import '../../features/support/support_screen.dart';
 
 final GlobalKey<NavigatorState> _rootNavigatorKey = GlobalKey<NavigatorState>();
 
@@ -373,6 +374,11 @@ final List<RouteBase> _staffRoutes = [
   GoRoute(
     path: '/accounting',
     builder: (context, state) => const AccountingScreen(),
+  ),
+  // Every role, and still open while the company is cancelled: it only reads.
+  GoRoute(
+    path: '/support',
+    builder: (context, state) => const SupportScreen(),
   ),
   GoRoute(
     path: '/cancel-account',
