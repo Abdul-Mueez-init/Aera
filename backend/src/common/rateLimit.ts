@@ -349,3 +349,76 @@ export const customerImportRateLimiter = rateLimit({
     );
   },
 });
+
+/**
+ * Phase 3.1 - the AI voice agent's API (/api/v1/agent).
+ *
+ * Three limiters, in the order a request meets them:
+ *
+ * 1. agentPreAuthRateLimiter - keyed by IP, mounted BEFORE requireAgent, so
+ *    key-guessing and junk traffic is bounded before any database lookup.
+ *    The ceiling is generous on purpose: the agent platform calls from a few
+ *    shared IPs, and every one of its keys has its own allowance below.
+ *    Not skipped under NODE_ENV=test: each test file gets its own limiter
+ *    instance, and the suite proves it.
+ * 2. agentReadRateLimiter - keyed by credential id, mounted AFTER
+ *    requireAgent. 60 reads per minute per key. A wrong dialled number still
+ *    spends the allowance, so the pin cannot be probed for free.
+ * 3. agentWriteRateLimiter - same shape, 20 writes per minute per key. Ready
+ *    for the write endpoint of a later batch; nothing uses it yet.
+ */
+export const agentPreAuthRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 300,
+  standardHeaders: true,
+  legacyHeaders: false,
+  handler: (_request, _response, next) => {
+    next(
+      new AppError(
+        "RATE_LIMITED",
+        "Too many requests. Please try again later.",
+        429,
+      ),
+    );
+  },
+});
+
+function agentCredentialKey(request: { agent?: { credentialId: string } }) {
+  // requireAgent always runs first; the fallback only guards a wiring mistake
+  // and puts every such request in one shared, small bucket.
+  return request.agent?.credentialId ?? "unauthenticated";
+}
+
+export const agentReadRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: agentCredentialKey,
+  handler: (_request, _response, next) => {
+    next(
+      new AppError(
+        "RATE_LIMITED",
+        "Too many agent reads. Please try again shortly.",
+        429,
+      ),
+    );
+  },
+});
+
+export const agentWriteRateLimiter = rateLimit({
+  windowMs: 60 * 1000,
+  limit: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: agentCredentialKey,
+  handler: (_request, _response, next) => {
+    next(
+      new AppError(
+        "RATE_LIMITED",
+        "Too many agent writes. Please try again shortly.",
+        429,
+      ),
+    );
+  },
+});

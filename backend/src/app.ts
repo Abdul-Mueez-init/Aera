@@ -8,6 +8,7 @@ import { logger } from "./common/logger.js";
 import { tagRequestId } from "./common/observability.js";
 import { prisma } from "./db/prisma.js";
 import { accountingRouter } from "./modules/accounting/accounting.routes.js";
+import { agentRouter } from "./modules/agent/agent.routes.js";
 import { agreementRouter } from "./modules/agreements/agreement.routes.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
 import { companyRouter } from "./modules/companies/company.routes.js";
@@ -167,6 +168,11 @@ export function buildApp() {
   app.get("/api/v1/readiness", readinessResponse);
 
   app.use("/api/v1/accounting", accountingRouter);
+  // Phase 3.1: the voice agent's credentialed API. Off by default; when off the
+  // paths do not exist (plain 404, no auth challenge).
+  if (env.AGENT_API_ENABLED) {
+    app.use("/api/v1/agent", agentRouter);
+  }
   app.use("/api/v1/agreements", agreementRouter);
   app.use("/api/v1/auth", authRouter);
   app.use("/api/v1/companies", companyRouter);
