@@ -317,6 +317,7 @@ describe("agent writes: creating the request", () => {
     expect(event.metadata).toEqual({
       via: "AGENT",
       credentialId: shop.credentialId,
+      triage: "NORMAL",
     });
 
     const action = await prisma.agentAction.findFirstOrThrow({

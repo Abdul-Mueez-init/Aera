@@ -5,6 +5,7 @@ import type { SmsMessage } from "./sms.port.js";
 // runtime circular dependency with notification.port.ts (which imports
 // this module's `buildSmsMessage`).
 import type { NotificationEvent } from "./notification.port.js";
+import { getRequestUrgency } from "./request-urgency.js";
 
 function formatMoney(minor: bigint, currency: string): string {
   return `${(Number(minor) / 100).toFixed(2)} ${currency}`;
@@ -124,19 +125,34 @@ export async function buildSmsMessage(
         select: {
           requestNumber: true,
           title: true,
+          priority: true,
           customer: { select: { firstName: true, lastName: true } },
         },
       });
       if (!request) return null;
 
+      // Phase 3.3: only a NEW request carries the urgency label.
+      const urgency =
+        event.type === "REQUEST_SUBMITTED"
+          ? await getRequestUrgency({
+              companyId: event.companyId,
+              requestId: event.requestId,
+              priority: request.priority,
+            })
+          : null;
       const label =
         event.type === "REQUEST_SUBMITTED"
-          ? "New service request"
+          ? urgency === "SAFETY"
+            ? "SAFETY CALL, new service request"
+            : urgency === "URGENT"
+              ? "URGENT new service request"
+              : "New service request"
           : event.type === "REQUEST_INFO_PROVIDED"
             ? "Customer replied on a service request"
             : "Service request updated";
+      const callBack = urgency === "SAFETY" ? " Call the customer back now." : "";
       return {
-        body: `Aera: ${label} #${request.requestNumber} — ${request.title} (${request.customer.firstName} ${request.customer.lastName}).`,
+        body: `Aera: ${label} #${request.requestNumber} — ${request.title} (${request.customer.firstName} ${request.customer.lastName}).${callBack}`,
       };
     }
 

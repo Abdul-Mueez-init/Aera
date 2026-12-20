@@ -53,18 +53,23 @@ import {
   callerNameShape,
   issueSchema,
   preferredWindowSchema,
+  triageSchema,
   unitSchema,
   validationFailed,
 } from "./agent.schemas.js";
 import { createAgentRequest } from "./agent.write.service.js";
 
-/** What the model may supply. Note what is NOT here: call id, numbers, priority, price. */
+/**
+ * What the model may supply. Note what is NOT here: call id, numbers, priority,
+ * price. `triage` (Phase 3.3) is here as a closed enum, not as a priority.
+ */
 const retellArgsSchema = z.strictObject({
   caller: z.strictObject({ ...callerNameShape, email: callerEmail }),
   address: addressSchema,
   issue: issueSchema,
   preferredWindow: preferredWindowSchema.optional(),
   unit: unitSchema.optional(),
+  triage: triageSchema.optional(),
 });
 
 /** What the platform asserts. Loose: Retell sends many other fields and may add more. */
@@ -149,6 +154,7 @@ router.post(
         replayed: data.replayed,
         customer: data.customer,
         unitRecorded: data.unitRecorded,
+        triage: args.triage ?? "NORMAL",
       },
       "Agent write",
     );

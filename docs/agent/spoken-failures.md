@@ -2,6 +2,8 @@
 
 > Internal. **This file is the master** for what the agent says when something goes wrong; `agent-prompt.md` carries a copy. Change a line in both.
 >
+> **Triage lines (Phase 3.3) are in the section at the end of this file.** They are not failures, but they must be word-for-word, so this file is their master too.
+>
 > **Rule for every line:** it never says or implies that a request was saved, sent, recorded or booked, and never gives a request number. The only exception in spirit is the call-id-reuse line, which has to refer to the fact that a request was already sent earlier on this call; even it says nothing about what was saved and gives no number.
 >
 > Aera side (codes, statuses) read from code at commit `afaf93f`. How Retell shows these outcomes to the model is **VERIFY IN DASHBOARD** (see `runbook.md`, checklist item 4). Until that is checked, the "function failed, no body" row is the safe fallback for every row.
@@ -40,6 +42,7 @@ The call id is the idempotency key. Retrying with **exactly the same details** e
 | `address.city` | the city |
 | `address.countryCode` | the country (as a place name; the agent converts it) |
 | `address.line2`, `address.region`, `address.postalCode` | that one optional item, or leaves it out |
+| `triage` | the agent's own mistake, never the caller's: send the same request again once with `triage` set to exactly `SAFETY`, `URGENT` or `NORMAL` (the higher if unsure). **Never drop the field to get past the error.** |
 | `issue.summary`, `issue.description`, `issue.category` | usually the agent's own fault (too long or empty): shorten or restate from what the caller said; only ask the caller if they gave nothing |
 | `preferredWindow` | re-offer windows, or send no preferred time |
 | `unit.*` | drop the unit details |
@@ -54,3 +57,42 @@ The call id is the idempotency key. Retrying with **exactly the same details** e
 | `200` with `replayed: true` | "Your request from this call has already been passed on. The request number is <number>." |
 
 The agent never says "booked", "scheduled" or "confirmed" in any of them, and says the number only in these three.
+
+## Triage lines (Phase 3.3) — word for word
+
+> Moiz to approve this wording before any shop goes live. The agent says these lines exactly; it adds nothing to them and never explains them. It never says "emergency", never diagnoses, never says anyone is on the way, and never gives a time.
+
+**A. SAFETY lines** — said immediately, at any moment, the instant the caller mentions the matching sign (a "maybe" counts). Nothing else is said first. Before the line: no greeting finish, no questions, no availability.
+
+| Caller mentions | Line |
+|---|---|
+| Gas smell; carbon monoxide alarm or symptoms | "Please leave the building right now and take everyone with you. Don't switch anything on or off and don't use any flames. Once you are outside, call 911 or your gas company's emergency number. Please do that before anything else — it is more important than this call." |
+| Fire, smoke or a burning smell | "Please get everyone out of the building right now and call 911 from outside. Don't go back inside for anything. That is more important than this call." |
+| Sparking, electrical burning, flooding near electrics | "Please keep away from it, don't touch any water or electrical equipment, and leave the building if it is safe to. If anyone is in danger, or you see fire or smoke, call 911 now. That is more important than this call." |
+
+**B. After a SAFETY line**
+
+| Situation | Line / action |
+|---|---|
+| Offer (once, after the caller has answered the safety line) | "If you'd like, once you're safe I can pass an urgent request on to the team. Would you like me to?" |
+| Caller says no, ends the call, or does not answer | "Please stay safe." End the call. **No request is created.** |
+| Caller says yes | Collect only name, street address, city and one sentence of what they said. No unit, no window, no `check_availability`. Read back once. `create_service_request` once with `triage: "SAFETY"`. |
+| `201` (or `200` replayed) | "I've passed this on to the team as urgent. Your request number is <number>. I can't say when someone will be in touch, but the team will contact you as soon as they can. Please stay safe, and call 911 if anything changes." |
+| **Any** failure during a SAFETY call (after the one allowed identical retry) | "I couldn't confirm that your request went through. Please call 911 first if anyone is in danger, and then contact [[SHOP_NAME]] directly." — this replaces rows 7a, 7b, 7c, 8 and 9 for SAFETY calls. Rows 3a, 3b, 5 and 6 keep their own lines, each followed by: "If anyone is in danger, please call 911." |
+
+**C. Early questions** (asked after the caller agrees to give details, before the name; the two questions are asked one at a time, never explained)
+
+1. "Before I take your details: are you smelling gas, is a carbon monoxide alarm going off, or is there any smoke, fire, sparking, or water near electrical equipment?" — yes to anything → the matching SAFETY line.
+2. "Is it one of these: no heat while it is freezing where you are; no cooling in extreme heat with an elderly person, a baby, or someone with a medical need at home; a burst pipe; or sewage backing up into the home?" — yes to any → URGENT.
+
+**D. URGENT lines**
+
+| Situation | Line |
+|---|---|
+| After question 2 is answered yes (once) | "Thank you. I'll mark your request as urgent and ask for the earliest time. I can't promise a time, but the team will confirm one with you." |
+| `201` (or `200` replayed), with a preferred window | "I've passed your request on to the team as urgent, with your preferred time. Your request number is <number>. They'll confirm a time with you." |
+| `201` (or `200` replayed), no preferred window | "I've passed your request on to the team as urgent. Your request number is <number>. They'll be in touch to arrange a time." |
+
+URGENT failures use the ordinary failure lines above (rows 1–9).
+
+**E. `triage` refused (`422`, message names `triage`)** — the agent's own mistake. It sends the identical request once more with `triage` set to exactly `SAFETY`, `URGENT` or `NORMAL`. It never leaves the field out to get past the error, and says nothing to the caller about it.

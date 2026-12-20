@@ -29,6 +29,7 @@ import {
   e164Phone,
   issueSchema,
   preferredWindowSchema,
+  triageSchema,
   unitSchema,
   validationFailed,
 } from "./agent.schemas.js";
@@ -72,6 +73,8 @@ const createRequestBodySchema = z.strictObject({
   issue: issueSchema,
   preferredWindow: preferredWindowSchema.optional(),
   unit: unitSchema.optional(),
+  // Phase 3.3: a controlled enum, never a priority. Omitted means NORMAL.
+  triage: triageSchema.optional(),
 });
 
 router.use(agentPreAuthRateLimiter);
@@ -159,6 +162,7 @@ router.post(
         replayed: data.replayed,
         customer: data.customer,
         unitRecorded: data.unitRecorded,
+        triage: parsed.data.triage ?? "NORMAL",
       },
       "Agent write",
     );

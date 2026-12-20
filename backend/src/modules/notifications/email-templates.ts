@@ -5,6 +5,7 @@ import type { EmailMessage } from "./email.port.js";
 // runtime circular dependency with notification.port.ts (which imports
 // this module's `buildNotificationEmail`).
 import type { NotificationEvent } from "./notification.port.js";
+import { getRequestUrgency } from "./request-urgency.js";
 
 function formatMoney(minor: bigint, currency: string): string {
   return `${(Number(minor) / 100).toFixed(2)} ${currency}`;
@@ -224,18 +225,44 @@ export async function buildNotificationEmail(
           requestNumber: true,
           title: true,
           status: true,
+          priority: true,
           customer: { select: { firstName: true, lastName: true } },
         },
       });
       if (!request) return null;
 
+      // Phase 3.3: only a NEW request carries the urgency label; replies and
+      // status changes read exactly as before.
+      const urgency =
+        event.type === "REQUEST_SUBMITTED"
+          ? await getRequestUrgency({
+              companyId: event.companyId,
+              requestId: event.requestId,
+              priority: request.priority,
+            })
+          : null;
       const subject =
         event.type === "REQUEST_SUBMITTED"
-          ? `New service request #${request.requestNumber}`
+          ? urgency === "SAFETY"
+            ? `SAFETY CALL: service request #${request.requestNumber}`
+            : urgency === "URGENT"
+              ? `URGENT: new service request #${request.requestNumber}`
+              : `New service request #${request.requestNumber}`
           : event.type === "REQUEST_INFO_PROVIDED"
             ? `Customer replied on request #${request.requestNumber}`
             : `Service request #${request.requestNumber} updated`;
+      const urgencyLines =
+        urgency === "SAFETY"
+          ? [
+              "Life-safety call: the phone assistant gave the caller emergency safety instructions. Call the customer back right away. No arrival time has been promised.",
+            ]
+          : urgency === "URGENT"
+            ? [
+                "Marked urgent. Please contact the customer and confirm a time as soon as possible.",
+              ]
+            : [];
       const { html, text } = renderShell(subject, [
+        ...urgencyLines,
         `${request.title} — ${request.customer.firstName} ${request.customer.lastName}.`,
         `Status: ${request.status.replace(/_/g, " ").toLowerCase()}.`,
       ]);

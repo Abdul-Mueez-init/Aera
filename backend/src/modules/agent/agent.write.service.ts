@@ -9,6 +9,12 @@
  * parallel posts of the same callId resolve to one request (the second waits,
  * then replays the first's answer). The agent never sets priority, price or
  * budget, and never creates a hold or a job.
+ *
+ * Phase 3.3: the agent reports a `triage` level from a closed enum
+ * (SAFETY / URGENT / NORMAL). The SERVER maps it to the request's priority
+ * (TRIAGE_PRIORITY below) and records the level on the request's CREATED event
+ * and on the AgentAction audit row. No schema change: priority is the existing
+ * ServiceRequest.priority column; the level itself lives in Json metadata.
  */
 import { AppError } from "../../common/errors.js";
 import { getNextCounter } from "../../common/counters/counter.service.js";
@@ -17,10 +23,22 @@ import { prisma } from "../../db/prisma.js";
 import { notificationPublisher } from "../notifications/notification.port.js";
 import type { AgentContext } from "./agent.auth.js";
 import { bodyFingerprint } from "./agent.fingerprint.js";
+import type { AgentTriage } from "./agent.schemas.js";
 
 export const CREATE_REQUEST_ACTION = "CREATE_REQUEST";
 export const AGENT_DAILY_REQUEST_LIMIT = 100;
 const DAY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * The only place a triage level becomes a priority. SAFETY and URGENT both
+ * land as URGENT: the difference between them is recorded in metadata (and
+ * shapes what the agent SAID to the caller), not in a second priority value.
+ */
+const TRIAGE_PRIORITY: Record<AgentTriage, "URGENT" | "NORMAL"> = {
+  SAFETY: "URGENT",
+  URGENT: "URGENT",
+  NORMAL: "NORMAL",
+};
 
 type Transaction = Parameters<Parameters<typeof prisma.$transaction>[0]>[0];
 type Db = typeof prisma | Transaction;
@@ -48,6 +66,8 @@ export interface CreateAgentRequestInput {
   /** A preference stored on the request. It books nothing. */
   preferredWindow?: { startsAt: Date; endsAt: Date };
   unit?: { type?: string; make?: string; model?: string };
+  /** Controlled enum, already validated. Absent means NORMAL. */
+  triage?: AgentTriage;
 }
 
 // A type alias, not an interface: it is written to a Json column, and only
@@ -81,7 +101,13 @@ function present(value: string | undefined): string | undefined {
 
 /** What identifies "the same call asked for the same thing", independent of field order. */
 function canonicalBody(input: CreateAgentRequestInput) {
+  const triage = input.triage ?? "NORMAL";
   return {
+    // Only a non-NORMAL level enters the fingerprint, so (a) an omitted triage
+    // and an explicit NORMAL are the same call, and (b) fingerprints stored
+    // before Phase 3.3 still match a retry. A retry that changes the level
+    // (NORMAL -> SAFETY or back) is a different body: AGENT_CALL_ID_REUSED.
+    ...(triage === "NORMAL" ? {} : { triage }),
     caller: input.caller,
     address: input.address,
     issue: input.issue,
@@ -167,6 +193,7 @@ export async function createAgentRequest(
 ): Promise<AgentRequestResult> {
   const { companyId, credentialId } = agent;
   const fingerprint = bodyFingerprint(canonicalBody(input));
+  const triage: AgentTriage = input.triage ?? "NORMAL";
 
   // Cheap path first: a retry never needs the lock.
   if (input.callId) {
@@ -309,7 +336,8 @@ export async function createAgentRequest(
           .join("; ");
       }
 
-      // Request. Priority is never the agent's to set (it stays NORMAL).
+      // Request. Priority is never the agent's to set: it is derived here,
+      // from the controlled triage level, and nowhere else.
       const requestNumber = await getNextCounter(
         companyId,
         "SERVICE_REQUEST",
@@ -321,6 +349,7 @@ export async function createAgentRequest(
           customerId,
           serviceAddressId,
           requestNumber,
+          priority: TRIAGE_PRIORITY[triage],
           title: input.issue.summary,
           description: input.issue.description,
           serviceCategory: input.issue.category,
@@ -343,7 +372,7 @@ export async function createAgentRequest(
           requestId: request.id,
           type: "CREATED",
           toStatus: "SUBMITTED",
-          metadata: { via: "AGENT", credentialId },
+          metadata: { via: "AGENT", credentialId, triage },
         },
       });
 
@@ -364,6 +393,7 @@ export async function createAgentRequest(
           equipmentId,
           bodyFingerprint: fingerprint,
           result,
+          metadata: { triage },
         },
       });
       return { created: result };
@@ -397,6 +427,7 @@ export async function createAgentRequest(
       requestId: outcome.created.requestId,
       customer: outcome.created.customer,
       unitRecorded: outcome.created.unitRecorded,
+      triage,
     },
     "Agent request created",
   );

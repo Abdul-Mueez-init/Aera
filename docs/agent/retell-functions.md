@@ -188,7 +188,8 @@ Purpose: record **one service request per call**. It books nothing.
       "startsAt": "2026-12-21T15:00:00.000Z",
       "endsAt": "2026-12-21T17:00:00.000Z"
     },
-    "unit": { "type": "Central AC", "make": "Carrier", "model": "24ACC636" }
+    "unit": { "type": "Central AC", "make": "Carrier", "model": "24ACC636" },
+    "triage": "URGENT"
   },
   "call": {
     "call_id": "…",
@@ -208,6 +209,8 @@ Purpose: record **one service request per call**. It books nothing.
 | Everything else (name, address, issue, window, unit) | `args`, filled by the model from the conversation | — |
 
 The model-facing parameter schema therefore contains **no** `callId`, `dialledNumber`, `phone`, `priority`, `price` or `budget`. If a model sends any of those inside `args`, Aera answers `422` naming the key and writes nothing (every `args` object is strict). Nothing is "silently ignored".
+
+**`triage` (Phase 3.3) is the one urgency field, and it is not a priority.** It is a closed enum: exactly `SAFETY`, `URGENT` or `NORMAL`, upper case. The **server** maps it: `SAFETY` and `URGENT` both become request priority `URGENT`, `NORMAL` stays `NORMAL`; the level itself is recorded on the request's creation event and on the audit row, and staff are notified (the existing new-request notification, labelled `SAFETY CALL` or `URGENT`). The model can never choose a priority value, a price or a budget.
 
 Everything else in `call` and in the envelope (transcript, metadata, timestamps, new fields Retell adds) is tolerated and ignored, and never logged. `null` values inside `args` are dropped before validation; empty strings in optional text fields count as "not given".
 
@@ -232,6 +235,7 @@ Everything else in `call` and in the envelope (transcript, metadata, timestamps,
 | `issue.description` | yes | 1–4000 |
 | `issue.category` | yes | 1–120, free text (no fixed list in code) |
 | `preferredWindow` | no | `{startsAt, endsAt}`, ISO-8601 **with offset**, `endsAt` after `startsAt`, span ≤ 14 days. **Aera does not check that it is one of the windows `check_availability` returned**; it is only stored as a preference on the request. Offering only real windows is enforced by the prompt, not by the server. |
+| `triage` | no for the server (omitted means `NORMAL`); **required in the Retell schema below** so the model always states it | exactly `SAFETY`, `URGENT` or `NORMAL`. Any other value (lower case, `HIGH`, `EMERGENCY`, empty, not a string) is `422 VALIDATION_FAILED` naming `triage`, and nothing is written. `null` inside `args` is dropped like any null, so it means `NORMAL`. A retry of the same call id that **changes** the level is `AGENT_CALL_ID_REUSED`. |
 | `unit.type`, `unit.make`, `unit.model` | no | each ≤120. If **all three** are given, Aera records a real Equipment record at the customer's address (reusing an identical one); with fewer, the text goes into the request's free-text equipment note only. |
 
 **Success**
@@ -246,7 +250,7 @@ Everything else in `call` and in the envelope (transcript, metadata, timestamps,
 - `requestNumber` is the number the agent may speak (only on `201`, or `200` with `replayed: true`).
 - `customer` is `NEW` or `EXISTING` (matched on same last name + same phone number). The agent says nothing about it.
 - `unitRecorded` is `true` only when a full type+make+model produced an Equipment record. The agent says nothing about it.
-- The response contains **no** caller details, by design.
+- The response contains **no** caller details, by design, and does not echo `triage`.
 
 **Failures (what each code means for the call — spoken lines are in `spoken-failures.md`)**
 
@@ -299,6 +303,11 @@ Everything else in `call` and in the envelope (transcript, metadata, timestamps,
       },
       "required": ["summary", "description", "category"]
     },
+    "triage": {
+      "type": "string",
+      "enum": ["SAFETY", "URGENT", "NORMAL"],
+      "description": "SAFETY if you said a safety line during this call; URGENT if the caller answered yes to the urgent-situations question and you said no safety line; otherwise NORMAL. If unsure, the higher level. This is not a priority and not a promise."
+    },
     "preferredWindow": {
       "type": "object",
       "description": "Only if the caller chose one of the windows returned by check_availability. Copy it exactly. Otherwise omit.",
@@ -318,7 +327,7 @@ Everything else in `call` and in the envelope (transcript, metadata, timestamps,
       }
     }
   },
-  "required": ["caller", "address", "issue"]
+  "required": ["caller", "address", "issue", "triage"]
 }
 ```
 

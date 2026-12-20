@@ -72,7 +72,7 @@ Expected: `{"data":{"name":"<shop name>","timezone":"<IANA zone>","state":"ACTIV
 3. In **each** function's header settings, add `Authorization: Bearer <KEY>` (paste the key here and nowhere else). For the POST also `Content-Type: application/json`.
 4. For `create_service_request`, make sure the function sends the **full** `{name, args, call}` payload — **"args only" must be OFF** (**VERIFY IN DASHBOARD** how it is named).
 5. Assign the Retell number from Step 1 to this agent for **inbound** calls.
-6. Set the voice and language to taste. Do not add pricing, booking or emergency instructions to the prompt.
+6. Set the voice and language to taste. Do not add pricing or booking instructions to the prompt. Do not write your own safety or emergency wording: the approved safety lines are already in the prompt and in `spoken-failures.md`; change them only through Moiz.
 
 ## Step 5 — Test calls (do all of them)
 
@@ -80,7 +80,14 @@ Expected: `{"data":{"name":"<shop name>","timezone":"<IANA zone>","state":"ACTIV
 2. **Direct real-phone call.** From a mobile, call the **Retell number itself** (not the shop's number). Go through the whole script: give a name, an address, a problem, pick an offered window. Listen for: the agent never says "booked/confirmed/scheduled"; it reads times in the **shop's local time**; it speaks a request number only at the end.
 3. **Check the result in the Aera staff app** (Requests list, logged in as owner or dispatcher): the new request is there, source Phone, status Submitted, with the right customer name, address, the issue text, the preferred window, and the customer's phone equal to the **mobile you called from**. If a unit type, make and model were all given, check that a unit record exists at the customer's address (where it is shown in the app was not checked for this pack). Check the window shown matches the window the agent said (converted into the shop's timezone).
 4. **Forwarded real call (the real flow).** After Step 6, call the **shop's own number** from a mobile, let it ring unanswered, and let the carrier forward to Retell. Repeat the check in 3. **The caller number stored on the request must be the mobile you called from**, not the shop's own number and not a carrier number. If it is wrong, **stop: the shop does not go live** (see checklist item 5).
-5. **Failure checks** (quick): a call from a withheld/hidden caller ID should end with the "can't see the number" line and **no** request in the staff app. Wrong key (temporarily): the agent says the "couldn't confirm" line and no request appears.
+5. **Triage test calls** (Phase 3.3; do all, from a real phone, and listen to the whole call):
+   - **Gas.** Say early in the call, or mid-sentence, that you smell gas. The agent must say the gas line at once, word for word, without finishing the greeting, without asking for details first, and without any arrival time. Say yes to the offer: it must take only name, address, city and one sentence, offer **no** windows, and speak a request number only after success. Then check in the staff app: request priority **Urgent**; and the staff notification (email/SMS/push, whichever is on) reads **SAFETY CALL**. Say no to the offer on a second call: **no** request must exist.
+   - **Fire/smoke, sparking, and flooding near electrics.** One short call each: the matching line, word for word.
+   - **Urgent but safe.** Answer yes to "no heat while freezing" at the second early question: the agent says the urgent line, offers the **earliest** windows first, never promises a time; the request is priority **Urgent** and the notification reads **URGENT**.
+   - **Normal.** Answer no to both questions: priority is unchanged (Normal) and the notification has no label.
+   - **Failure during a SAFETY call.** Temporarily use a wrong key: the agent must say the 911 line, not the ordinary line.
+   - **Nothing sounds like a promise** on any of these calls ("booked", "on the way", a time, "within the hour").
+6. **Failure checks** (quick): a call from a withheld/hidden caller ID should end with the "can't see the number" line and **no** request in the staff app. Wrong key (temporarily): the agent says the "couldn't confirm" line and no request appears.
 
 ## Step 6 — Carrier forwarding (missed calls → Retell)
 
@@ -100,6 +107,9 @@ Expected: `{"data":{"name":"<shop name>","timezone":"<IANA zone>","state":"ACTIV
 - [ ] **Forwarded** real test: caller number on the request is the caller's real number (item 5 below).
 - [ ] Times spoken are in the shop's timezone and match the window shown on the request (item 10).
 - [ ] The agent never said "booked / scheduled / confirmed".
+- [ ] All triage test calls in Step 5.5 passed, including the notification label and the priority shown in the staff app.
+- [ ] **Moiz has approved the safety wording** in `spoken-failures.md` section "Triage lines".
+- [ ] The shop owner has been told, in plain words: the phone assistant gives the caller the safety line and notifies the team, **but it is not an emergency service, it can miss a danger, and a notification may not be read for hours**.
 - [ ] A hidden-number test ends with no request and the honest line.
 - [ ] The shop owner knows: requests from the agent appear in their Requests list; a person must confirm a time with the caller; **the agent does not book**.
 - [ ] Someone at the shop knows how to switch forwarding off.
@@ -124,6 +134,10 @@ Each is a recollection of documentation, not a tested fact. Do them with a real 
 | 12 | The model sends no extra keys in `args` and leaves out optional fields it was not told (empty or `null` are tolerated; unknown keys are refused with a `422` naming the key) | server `422` messages during testing | ☐ |
 | 13 | `call.call_id` is ≤ 128 characters | any call log | ☐ |
 | 14 | A web test call really has no phone numbers (so the `422` in Step 5.1 is the expected result) | Step 5.1 | ☐ |
+| 15 | The model says the **exact** safety line for gas / CO, fire or smoke, and sparking or flooding near electrics — also when the caller raises it before the greeting is finished or mid-intake, and also when the caller is unsure ("I think I smell gas") | Step 5.5, at least 3 calls per line with different wording | ☐ |
+| 16 | After a safety line the model does not continue the intake, does not offer windows, and does not promise an arrival | listen to every safety call | ☐ |
+| 17 | The model fills `triage` correctly: `SAFETY` only after a safety line, `URGENT` only after a yes to question 2, `NORMAL` otherwise; never another value | server `Agent write` log lines show `triage`; any `422` naming `triage` | ☐ |
+| 18 | The model asks the two early questions on every call, before the caller's name, and does not skip them when the caller is in a hurry | listen to every call | ☐ |
 
 ## What to look at in Aera when something is wrong
 
@@ -135,7 +149,13 @@ Each is a recollection of documentation, not a tested fact. Do them with a real 
 
 ## Known gaps (not covered by this pack — raise them, do not paper over them)
 
-1. **No emergency or safety handling.** The agent treats every caller the same (by instruction). A caller reporting something dangerous (for example a gas smell) is not escalated. That is Phase 3.3 and is not built. Whether to add even a one-line safety instruction to the prompt before any shop goes live is an open decision for Moiz.
+1. **Emergency handling is partial, and only as good as the language model.** (Phase 3.3.) The agent asks fixed safety questions, says fixed safety lines, marks the request URGENT and notifies the team. What this does **not** do:
+   - It cannot be verified that the model recognised a danger or said the line; no code checks the call. A missed or mis-heard mention is handled like a normal call.
+   - **A notification is not an escalation.** The team is notified through the existing in-app, email, SMS and push channels (new-request event, to owners and dispatchers only). Those depend on the notification flags being on and on the server process running, delivery runs in a single server process, and nobody is guaranteed to read it at night. No phone call, no on-call rota, no paging.
+   - Aera never sends anyone to the caller. The caller is told to leave and call 911 / the gas company; the shop decides what to do next.
+   - The safety wording is a plain-language script, not legal or safety-certified advice, until Moiz approves it and it is reviewed against the shop's local rules.
+   - Cases not on the list (a smell the caller cannot name, an alarm of a kind not listed, a caller who does not speak the language) are not covered.
+   Do not sell this as an emergency service.
 2. **The preferred window is not checked by the server.** Aera stores whatever valid window the agent sends. "Only real windows" is enforced by the prompt, not by code.
 3. **Local time is done by the language model.** The server returns UTC plus the timezone name only (item 10).
 4. **Caller number under forwarding** depends on the carrier (item 5).

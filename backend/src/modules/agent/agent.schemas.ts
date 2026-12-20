@@ -8,11 +8,29 @@
  * Every object is a strictObject on purpose: an unknown key anywhere - above
  * all priority, price or budget, which the agent may not set - is a 422, never
  * silently ignored.
+ *
+ * Phase 3.3: the one thing the agent may say about urgency is `triage`, a
+ * controlled three-value enum. It is NOT a priority: the server maps it to one
+ * (see agent.write.service.ts), so the model can never choose a priority value,
+ * only report which situation it heard.
  */
 import { z } from "zod";
 import { AppError } from "../../common/errors.js";
 import { normalizeE164 } from "./agent.credentials.js";
 import { AGENT_MAX_RANGE_DAYS } from "./agent.service.js";
+
+/**
+ * Phase 3.3 - what the caller described, as judged by the agent:
+ *   SAFETY - life safety (gas smell, CO, fire/smoke, sparking, flooding near
+ *            electrics): the agent has told the caller to leave / call 911;
+ *   URGENT - urgent but safe (no heat in freezing weather, vulnerable person
+ *            without cooling, burst pipe, sewage backup);
+ *   NORMAL - everything else.
+ * Exact, upper-case, closed: any other value is a 422, never coerced.
+ */
+export const AGENT_TRIAGE_LEVELS = ["SAFETY", "URGENT", "NORMAL"] as const;
+export type AgentTriage = (typeof AGENT_TRIAGE_LEVELS)[number];
+export const triageSchema = z.enum(AGENT_TRIAGE_LEVELS);
 
 /** Optional text: trimmed, and an empty string counts as "not given". */
 export const optionalText = (max: number) =>

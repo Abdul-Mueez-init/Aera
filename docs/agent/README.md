@@ -51,9 +51,11 @@ If a shop owner asks for "it should say it's booked": that is not an Aera capabi
 |---|---|
 | `retell-functions.md` | Exact URL, headers, parameters and responses for the three Retell custom functions |
 | `agent-prompt.md` | The full Retell prompt/script, with the placeholders to fill per shop |
-| `spoken-failures.md` | One honest spoken line per failure outcome |
+| `spoken-failures.md` | One honest spoken line per failure outcome, plus the exact triage lines (safety, urgent) |
 | `runbook.md` | Plain-word human steps to put one shop live, plus the VERIFY checklist |
 
 ## Out of scope for this pack
 
-Not built, not described here as existing: emergency/safety triage rules, priority setting, pricing, outbound follow-up calls, a call-log proof dashboard (Phase 3.3 to 3.5). The prompt deliberately contains no triage or pricing behaviour.
+Not built, not described here as existing: pricing, outbound follow-up calls (Phase 3.5), a call-log proof dashboard (Phase 3.4), any escalation beyond the staff notification (no phone call or paging), and any way for the agent to set a priority itself.
+
+**Phase 3.3 (emergency triage) is in this pack.** The agent asks two fixed questions early, says exact safety lines for gas, CO, fire, smoke, sparking and flooding near electrics, and sends a `triage` level (`SAFETY` / `URGENT` / `NORMAL`). The server maps it to request priority, records it, and notifies staff (labelled `SAFETY CALL` or `URGENT`). It is a script followed by a language model, not a guarantee: see `runbook.md` "Known gaps" before describing it to a shop.

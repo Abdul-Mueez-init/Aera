@@ -5,6 +5,7 @@ import type { PushMessage } from "./push.port.js";
 // runtime circular dependency with notification.port.ts (which imports
 // this module's `buildPushMessage`).
 import type { NotificationEvent } from "./notification.port.js";
+import { getRequestUrgency } from "./request-urgency.js";
 
 function formatMoney(minor: bigint, currency: string): string {
   return `${(Number(minor) / 100).toFixed(2)} ${currency}`;
@@ -134,20 +135,34 @@ export async function buildPushMessage(
           requestNumber: true,
           title: true,
           status: true,
+          priority: true,
           customer: { select: { firstName: true, lastName: true } },
         },
       });
       if (!request) return null;
 
+      // Phase 3.3: only a NEW request carries the urgency label.
+      const urgency =
+        event.type === "REQUEST_SUBMITTED"
+          ? await getRequestUrgency({
+              companyId: event.companyId,
+              requestId: event.requestId,
+              priority: request.priority,
+            })
+          : null;
       const title =
         event.type === "REQUEST_SUBMITTED"
-          ? `New service request #${request.requestNumber}`
+          ? urgency === "SAFETY"
+            ? `SAFETY CALL: request #${request.requestNumber}`
+            : urgency === "URGENT"
+              ? `URGENT: new request #${request.requestNumber}`
+              : `New service request #${request.requestNumber}`
           : event.type === "REQUEST_INFO_PROVIDED"
             ? `Customer replied on request #${request.requestNumber}`
             : `Service request #${request.requestNumber} updated`;
       return {
         title,
-        body: `${request.title} — ${request.customer.firstName} ${request.customer.lastName}`,
+        body: `${request.title} — ${request.customer.firstName} ${request.customer.lastName}${urgency === "SAFETY" ? " — call back now" : ""}`,
         data: { type: event.type, requestId: event.requestId },
       };
     }
