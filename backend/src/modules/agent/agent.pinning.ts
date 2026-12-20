@@ -25,10 +25,20 @@ export function agentTargetNotFound(): AppError {
   return new AppError("RESOURCE_NOT_FOUND", "Not found", 404);
 }
 
-export function requireDialledNumber(
+function pinDialledNumber(source: "query" | "body") {
+  return (request: Request, _response: Response, next: NextFunction): void =>
+    pin(request, next, source);
+}
+
+/** Reads GET endpoints: the number arrives as ?dialledNumber=. */
+export const requireDialledNumber = pinDialledNumber("query");
+/** Write endpoints: the number arrives as `dialledNumber` in the JSON body. */
+export const requireDialledNumberInBody = pinDialledNumber("body");
+
+function pin(
   request: Request,
-  _response: Response,
   next: NextFunction,
+  source: "query" | "body",
 ): void {
   const agent = request.agent;
   if (!agent) {
@@ -39,7 +49,11 @@ export function requireDialledNumber(
     return;
   }
 
-  const raw = request.query.dialledNumber;
+  const raw: unknown =
+    source === "query"
+      ? request.query.dialledNumber
+      : (request.body as { dialledNumber?: unknown } | undefined)
+          ?.dialledNumber;
   if (typeof raw !== "string" || raw.trim() === "") {
     next(new AppError("VALIDATION_FAILED", "dialledNumber is required", 422));
     return;
@@ -49,7 +63,7 @@ export function requireDialledNumber(
     next(
       new AppError(
         "VALIDATION_FAILED",
-        "dialledNumber must be in E.164 format, for example +15551234567 (percent-encode the + as %2B in a URL)",
+        "dialledNumber must be in E.164 format, for example +15551234567 (in a URL query, percent-encode the + as %2B)",
         422,
       ),
     );

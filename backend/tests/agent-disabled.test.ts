@@ -60,6 +60,19 @@ describe("agent API disabled", () => {
       expect(keyed.body).toEqual(anonymous.body);
     }
 
+    // The write endpoint is just as absent.
+    const anonymousPost = await request(app)
+      .post("/api/v1/agent/requests")
+      .send({});
+    expect(anonymousPost.status).toBe(404);
+    expect(anonymousPost.body.error.code).toBe("NOT_FOUND");
+    const keyedPost = await request(app)
+      .post("/api/v1/agent/requests")
+      .set("Authorization", `Bearer ${credential.key}`)
+      .send({});
+    expect(keyedPost.status).toBe(404);
+    expect(keyedPost.body).toEqual(anonymousPost.body);
+
     const health = await request(app).get("/api/v1/health");
     expect(health.status).toBe(200);
   });
