@@ -433,6 +433,12 @@ model Company {
   /// refused. Nothing is ever deleted. Null = active. The owner can clear it
   /// within COMPANY_REACTIVATION_WINDOW_DAYS; after that, support only.
   cancelledAt                   DateTime?
+  /// The phone number the shop's AI voice agent is dialled on, in E.164
+  /// ("+15551234567"). NOT the same thing as `phone` (the shop's public
+  /// number). Unique across all companies: it is how a call finds its shop.
+  /// Null = no voice agent. Format is also enforced by a CHECK in the
+  /// migration.
+  agentPhoneE164                String?                     @unique
   memberships                   CompanyMember[]
   refreshSessions               RefreshSession[]
   customers                     Customer[]
@@ -481,6 +487,8 @@ model Company {
   counters                      CompanyCounter[]
   presignedUploads              PresignedUpload[]
   idempotencyKeys               IdempotencyKey[]
+  agentCredentials              AgentCredential[]
+  agentActions                  AgentAction[]
   paymentOperations             PaymentOperation[]
   invoiceReminderClaims         InvoiceReminderClaim[]
   quoteAcceptances              QuoteAcceptance[]
@@ -763,6 +771,7 @@ model Customer {
   invoiceDisputes           InvoiceDispute[]
   equipment                 Equipment[]
   serviceAgreements         ServiceAgreement[]
+  agentActions              AgentAction[]
 
   @@unique([id, companyId])
   @@index([companyId, status])
@@ -816,6 +825,7 @@ model Equipment {
   customer          Customer           @relation(fields: [customerId, companyId], references: [id, companyId], onDelete: Restrict)
   serviceAddress    ServiceAddress     @relation(fields: [serviceAddressId, companyId], references: [id, companyId], onDelete: Restrict)
   serviceAgreements ServiceAgreement[]
+  agentActions      AgentAction[]
 
   @@unique([id, companyId])
   @@index([companyId, customerId])
@@ -1200,6 +1210,7 @@ model ServiceRequest {
   invoices             Invoice[]
   appointmentProposals AppointmentProposal[]
   appointmentHolds     AppointmentHold[]
+  agentActions         AgentAction[]
 
   @@unique([id, companyId])
   @@unique([companyId, requestNumber])
@@ -2004,4 +2015,66 @@ model AccountingSyncError {
   @@unique([id, companyId])
   @@index([companyId, runId])
   @@map("accounting_sync_errors")
+}
+
+/// A secret the AI voice agent uses to call /api/v1/agent for ONE company.
+/// Only the SHA-256 of the key is stored. The plaintext is shown once, when
+/// it is issued, and is never logged. A key is revoked, never deleted, so
+/// the audit trail keeps pointing at it. At most 5 are active per company
+/// (enforced in the service, under a lock on the company row).
+model AgentCredential {
+  id        String        @id @default(uuid()) @db.Uuid
+  companyId String        @db.Uuid
+  label     String
+  /// The first characters of the key, only so people can tell keys apart.
+  /// Far too short to use as a key.
+  keyPrefix String
+  keyHash   String        @unique
+  revokedAt DateTime?
+  createdAt DateTime      @default(now())
+  company   Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  actions   AgentAction[]
+
+  @@unique([id, companyId])
+  @@index([companyId, revokedAt])
+  @@map("agent_credentials")
+}
+
+/// Append-only audit of what the voice agent WROTE. Rows are inserted in the
+/// same transaction as the write and are never updated or deleted. Reads are
+/// only structured-logged. The relations are Restrict on purpose: a customer,
+/// request or equipment row the agent created cannot be hard-deleted while
+/// this audit row points at it.
+model AgentAction {
+  id              String          @id @default(uuid()) @db.Uuid
+  companyId       String          @db.Uuid
+  credentialId    String          @db.Uuid
+  /// What the agent did, e.g. "CREATE_REQUEST".
+  action          String
+  /// The telephony call id the agent supplied. With it, a retry of the same
+  /// call is idempotent; without it the action is audited but not idempotent.
+  /// (Postgres treats NULLs as distinct, so null callIds never collide.)
+  callId          String?
+  customerId      String          @db.Uuid
+  requestId       String          @db.Uuid
+  equipmentId     String?         @db.Uuid
+  /// Keyed hash of the request body, so a retry can be told apart from a
+  /// reused callId. Never the body itself (it holds a caller's phone number).
+  bodyFingerprint String
+  /// What was answered to the agent, replayed verbatim on an idempotent retry.
+  result          Json?
+  metadata        Json?
+  createdAt       DateTime        @default(now())
+  company         Company         @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  credential      AgentCredential @relation(fields: [credentialId, companyId], references: [id, companyId], onDelete: Restrict)
+  customer        Customer        @relation(fields: [customerId, companyId], references: [id, companyId], onDelete: Restrict)
+  request         ServiceRequest  @relation(fields: [requestId, companyId], references: [id, companyId], onDelete: Restrict)
+  equipment       Equipment?      @relation(fields: [equipmentId, companyId], references: [id, companyId], onDelete: Restrict)
+
+  @@unique([companyId, callId, action])
+  @@index([companyId, createdAt(sort: Desc)])
+  @@index([credentialId])
+  @@index([companyId, customerId])
+  @@index([companyId, requestId])
+  @@map("agent_actions")
 }

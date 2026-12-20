@@ -266,6 +266,12 @@ const envSchema = z
       .positive()
       .max(20)
       .default(5),
+    // Phase 3.1 — the credentialed API surface for the AI voice agent
+    // (/api/v1/agent). Off by default: when false the routes are not mounted.
+    AGENT_API_ENABLED: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
   })
   .superRefine((data, ctx) => {
     // Production/staging must fail closed: without these values the portal
