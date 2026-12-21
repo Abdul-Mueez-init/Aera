@@ -12,6 +12,7 @@ import '../../core/widgets/aera_status_chip.dart';
 import '../jobs/providers/jobs_provider.dart';
 import 'data/quotes_repository.dart';
 import 'providers/quotes_provider.dart';
+import 'widgets/quote_follow_up_history_card.dart';
 import 'widgets/quote_send_dialogs.dart';
 
 AeraStatusType _quoteStatusType(String status) {
@@ -204,6 +205,21 @@ class _QuoteDetailScreenState extends ConsumerState<QuoteDetailScreen> {
     }
   }
 
+  /// Follow-up calls are recorded by the phone agent, not from this screen, so
+  /// the cached quote needs a way to reload.
+  Future<void> _refresh() async {
+    try {
+      final _ = await ref.refresh(quoteDetailProvider(widget.quoteId).future);
+    } catch (_) {
+      // The quote already on screen stays; say that it may be out of date.
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not refresh this quote.')),
+        );
+      }
+    }
+  }
+
   // The old share-token link row is gone: the backend no longer mints a
   // shareToken on send. Customers reach this quote through the job's
   // portal link (job detail screen → Portal access card), where they
@@ -218,292 +234,309 @@ class _QuoteDetailScreenState extends ConsumerState<QuoteDetailScreen> {
       appBar: const AeraAppBar(title: 'Quote Detail', subtitle: 'Estimate'),
       body: SafeArea(
         child: quoteAsync.when(
+          // A failed refresh keeps the quote instead of replacing it.
+          skipError: true,
           loading: () => const Center(child: CircularProgressIndicator()),
           error: (error, _) => Center(
             child: Text(
               error is ApiException ? error.message : 'Could not load quote',
             ),
           ),
-          data: (quote) => ListView(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-            children: [
-              // Status row
-              AeraCard(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'STATUS',
-                      style: AeraTypography.labelUpper.copyWith(
-                        color: AeraColors.inkSoft,
-                      ),
-                    ),
-                    const SizedBox(height: 4),
-                    AeraStatusChip(
-                      label: quote.status,
-                      type: _quoteStatusType(quote.status),
-                      showDot: true,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-
-              // Customer + job card
-              AeraCard(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Container(
-                          width: 40,
-                          height: 40,
-                          decoration: BoxDecoration(
-                            color: AeraColors.surfaceSubtle,
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Icon(
-                            Icons.person_pin,
-                            color: AeraColors.accent,
-                          ),
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                quote.customer.fullName,
-                                style: AeraTypography.h3.copyWith(fontSize: 16),
-                              ),
-                              if (quote.customer.email != null)
-                                Text(
-                                  quote.customer.email!,
-                                  style: AeraTypography.bodySm,
-                                ),
-                            ],
-                          ),
-                        ),
-                      ],
-                    ),
-                    if (quote.job != null) ...[
-                      const SizedBox(height: 10),
-                      const Divider(color: AeraColors.line, height: 1),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          const Icon(
-                            Icons.hvac,
-                            size: 16,
-                            color: AeraColors.accent,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            'Job #${quote.job!.jobNumber} · ${quote.job!.status.replaceAll('_', ' ')}',
-                            style: AeraTypography.bodySm,
-                          ),
-                        ],
-                      ),
-                    ],
-                    if (quote.expiresAt != null) ...[
-                      const SizedBox(height: 6),
-                      Row(
-                        children: [
-                          const Icon(
-                            Icons.event_busy,
-                            size: 16,
-                            color: AeraColors.inkSoft,
-                          ),
-                          const SizedBox(width: 6),
-                          Text(
-                            'Expires ${DateFormat('MMM d, yyyy').format(quote.expiresAt!)}',
-                            style: AeraTypography.bodySm,
-                          ),
-                        ],
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-
-              // Line items + totals
-              AeraCard(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Line Items (${quote.items.length})',
-                      style: AeraTypography.h3.copyWith(fontSize: 15),
-                    ),
-                    const SizedBox(height: 12),
-                    for (final item in quote.items) ...[
-                      _lineItem(item, quote.currency),
-                      if (item != quote.items.last)
-                        const Divider(color: AeraColors.line, height: 20),
-                    ],
-                    const SizedBox(height: 16),
-                    Container(
-                      padding: const EdgeInsets.all(12),
-                      decoration: BoxDecoration(
-                        color: AeraColors.surfaceSubtle,
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                      child: Column(
-                        children: [
-                          _calcRow(
-                            'Subtotal',
-                            _formatMoney(quote.subtotalMinor, quote.currency),
-                          ),
-                          if (quote.discountMinor > 0) ...[
-                            const SizedBox(height: 4),
-                            _calcRow(
-                              'Discount',
-                              '-${_formatMoney(quote.discountMinor, quote.currency)}',
-                            ),
-                          ],
-                          const SizedBox(height: 4),
-                          _calcRow(
-                            'Tax (${(quote.taxRateBps / 100).toStringAsFixed(2)}%)',
-                            _formatMoney(quote.taxMinor, quote.currency),
-                          ),
-                          const Divider(color: AeraColors.line, height: 16),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                'Total',
-                                style: AeraTypography.body.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              Text(
-                                _formatMoney(quote.totalMinor, quote.currency),
-                                style: AeraTypography.h3.copyWith(
-                                  fontWeight: FontWeight.w700,
-                                  color: AeraColors.accent,
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-
-              // Approval timeline
-              if (quote.approvalEvents.isNotEmpty)
+          data: (quote) => RefreshIndicator(
+            onRefresh: _refresh,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              children: [
+                // Status row
                 AeraCard(
                   padding: const EdgeInsets.all(16),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'Approval History',
-                        style: AeraTypography.h3.copyWith(fontSize: 15),
-                      ),
-                      const SizedBox(height: 10),
-                      for (final event in quote.approvalEvents)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 8),
-                          child: Row(
-                            children: [
-                              Icon(
-                                event.action == 'APPROVED'
-                                    ? Icons.check_circle
-                                    : Icons.cancel,
-                                size: 16,
-                                color: event.action == 'APPROVED'
-                                    ? AeraColors.success
-                                    : AeraColors.danger,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  '${event.action} by ${event.actorName ?? event.source}',
-                                  style: AeraTypography.bodySm,
-                                ),
-                              ),
-                              Text(
-                                DateFormat(
-                                  'MMM d, h:mm a',
-                                ).format(event.createdAt),
-                                style: AeraTypography.label.copyWith(
-                                  color: AeraColors.outline,
-                                ),
-                              ),
-                            ],
-                          ),
+                        'STATUS',
+                        style: AeraTypography.labelUpper.copyWith(
+                          color: AeraColors.inkSoft,
                         ),
+                      ),
+                      const SizedBox(height: 4),
+                      AeraStatusChip(
+                        label: quote.status,
+                        type: _quoteStatusType(quote.status),
+                        showDot: true,
+                      ),
                     ],
                   ),
                 ),
-              const SizedBox(height: 20),
+                const SizedBox(height: 12),
 
-              if (quote.status == 'DRAFT' || quote.status == 'DECLINED')
-                AeraButton(
-                  text: quote.status == 'DECLINED'
-                      ? 'Resend Quote'
-                      : 'Send Quote to Customer',
-                  icon: const Icon(
-                    Icons.send_rounded,
-                    size: 18,
-                    color: Colors.white,
+                // Customer + job card
+                AeraCard(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 40,
+                            height: 40,
+                            decoration: BoxDecoration(
+                              color: AeraColors.surfaceSubtle,
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Icon(
+                              Icons.person_pin,
+                              color: AeraColors.accent,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  quote.customer.fullName,
+                                  style: AeraTypography.h3.copyWith(
+                                    fontSize: 16,
+                                  ),
+                                ),
+                                if (quote.customer.email != null)
+                                  Text(
+                                    quote.customer.email!,
+                                    style: AeraTypography.bodySm,
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (quote.job != null) ...[
+                        const SizedBox(height: 10),
+                        const Divider(color: AeraColors.line, height: 1),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.hvac,
+                              size: 16,
+                              color: AeraColors.accent,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Job #${quote.job!.jobNumber} · ${quote.job!.status.replaceAll('_', ' ')}',
+                              style: AeraTypography.bodySm,
+                            ),
+                          ],
+                        ),
+                      ],
+                      if (quote.expiresAt != null) ...[
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.event_busy,
+                              size: 16,
+                              color: AeraColors.inkSoft,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Expires ${DateFormat('MMM d, yyyy').format(quote.expiresAt!)}',
+                              style: AeraTypography.bodySm,
+                            ),
+                          ],
+                        ),
+                      ],
+                    ],
                   ),
-                  isLoading: _sending,
-                  onPressed: _sending ? null : _sendQuote,
                 ),
-              if (quote.status == 'SENT') ...[
-                AeraButton(
-                  text: 'Record Customer Approval',
-                  icon: const Icon(
-                    Icons.check_circle_outline_rounded,
-                    size: 18,
-                    color: Colors.white,
+                const SizedBox(height: 12),
+
+                // Line items + totals
+                AeraCard(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Line Items (${quote.items.length})',
+                        style: AeraTypography.h3.copyWith(fontSize: 15),
+                      ),
+                      const SizedBox(height: 12),
+                      for (final item in quote.items) ...[
+                        _lineItem(item, quote.currency),
+                        if (item != quote.items.last)
+                          const Divider(color: AeraColors.line, height: 20),
+                      ],
+                      const SizedBox(height: 16),
+                      Container(
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: AeraColors.surfaceSubtle,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Column(
+                          children: [
+                            _calcRow(
+                              'Subtotal',
+                              _formatMoney(quote.subtotalMinor, quote.currency),
+                            ),
+                            if (quote.discountMinor > 0) ...[
+                              const SizedBox(height: 4),
+                              _calcRow(
+                                'Discount',
+                                '-${_formatMoney(quote.discountMinor, quote.currency)}',
+                              ),
+                            ],
+                            const SizedBox(height: 4),
+                            _calcRow(
+                              'Tax (${(quote.taxRateBps / 100).toStringAsFixed(2)}%)',
+                              _formatMoney(quote.taxMinor, quote.currency),
+                            ),
+                            const Divider(color: AeraColors.line, height: 16),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Text(
+                                  'Total',
+                                  style: AeraTypography.body.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                Text(
+                                  _formatMoney(
+                                    quote.totalMinor,
+                                    quote.currency,
+                                  ),
+                                  style: AeraTypography.h3.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                    color: AeraColors.accent,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                  isLoading: _responding,
-                  onPressed: (_sending || _responding)
-                      ? null
-                      : () => _respondQuote(true),
                 ),
-                const SizedBox(height: 10),
-                AeraButton(
-                  text: 'Record Customer Decline',
-                  variant: AeraButtonVariant.danger,
-                  icon: const Icon(
-                    Icons.cancel_outlined,
-                    size: 18,
-                    color: AeraColors.danger,
+                const SizedBox(height: 12),
+
+                // Approval timeline
+                if (quote.approvalEvents.isNotEmpty)
+                  AeraCard(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Approval History',
+                          style: AeraTypography.h3.copyWith(fontSize: 15),
+                        ),
+                        const SizedBox(height: 10),
+                        for (final event in quote.approvalEvents)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Row(
+                              children: [
+                                Icon(
+                                  event.action == 'APPROVED'
+                                      ? Icons.check_circle
+                                      : Icons.cancel,
+                                  size: 16,
+                                  color: event.action == 'APPROVED'
+                                      ? AeraColors.success
+                                      : AeraColors.danger,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    '${event.action} by ${event.actorName ?? event.source}',
+                                    style: AeraTypography.bodySm,
+                                  ),
+                                ),
+                                Text(
+                                  DateFormat(
+                                    'MMM d, h:mm a',
+                                  ).format(event.createdAt),
+                                  style: AeraTypography.label.copyWith(
+                                    color: AeraColors.outline,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
                   ),
-                  isLoading: _responding,
-                  onPressed: (_sending || _responding)
-                      ? null
-                      : () => _respondQuote(false),
-                ),
+                if (quote.followUpAttempts.isNotEmpty) ...[
+                  // Line items already leave a gap below themselves.
+                  if (quote.approvalEvents.isNotEmpty)
+                    const SizedBox(height: 12),
+                  QuoteFollowUpHistoryCard(attempts: quote.followUpAttempts),
+                ],
+                const SizedBox(height: 20),
+
+                if (quote.status == 'DRAFT' || quote.status == 'DECLINED')
+                  AeraButton(
+                    text: quote.status == 'DECLINED'
+                        ? 'Resend Quote'
+                        : 'Send Quote to Customer',
+                    icon: const Icon(
+                      Icons.send_rounded,
+                      size: 18,
+                      color: Colors.white,
+                    ),
+                    isLoading: _sending,
+                    onPressed: _sending ? null : _sendQuote,
+                  ),
+                if (quote.status == 'SENT') ...[
+                  AeraButton(
+                    text: 'Record Customer Approval',
+                    icon: const Icon(
+                      Icons.check_circle_outline_rounded,
+                      size: 18,
+                      color: Colors.white,
+                    ),
+                    isLoading: _responding,
+                    onPressed: (_sending || _responding)
+                        ? null
+                        : () => _respondQuote(true),
+                  ),
+                  const SizedBox(height: 10),
+                  AeraButton(
+                    text: 'Record Customer Decline',
+                    variant: AeraButtonVariant.danger,
+                    icon: const Icon(
+                      Icons.cancel_outlined,
+                      size: 18,
+                      color: AeraColors.danger,
+                    ),
+                    isLoading: _responding,
+                    onPressed: (_sending || _responding)
+                        ? null
+                        : () => _respondQuote(false),
+                  ),
+                ],
+                if (quote.status == 'SENT' ||
+                    quote.status == 'APPROVED' ||
+                    quote.status == 'DECLINED' ||
+                    quote.status == 'EXPIRED') ...[
+                  const SizedBox(height: 10),
+                  AeraButton(
+                    text: 'Create Revision',
+                    icon: const Icon(Icons.copy_outlined, size: 18),
+                    isLoading: _revising,
+                    onPressed: (_revising || _sending || _responding)
+                        ? null
+                        : _reviseQuote,
+                  ),
+                ],
+                const SizedBox(height: 20),
               ],
-              if (quote.status == 'SENT' ||
-                  quote.status == 'APPROVED' ||
-                  quote.status == 'DECLINED' ||
-                  quote.status == 'EXPIRED') ...[
-                const SizedBox(height: 10),
-                AeraButton(
-                  text: 'Create Revision',
-                  icon: const Icon(Icons.copy_outlined, size: 18),
-                  isLoading: _revising,
-                  onPressed: (_revising || _sending || _responding)
-                      ? null
-                      : _reviseQuote,
-                ),
-              ],
-              const SizedBox(height: 20),
-            ],
+            ),
           ),
         ),
       ),

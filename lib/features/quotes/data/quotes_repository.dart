@@ -114,6 +114,30 @@ class QuoteApprovalEvent {
   }
 }
 
+/// One recorded follow-up call on a quote. Sent by the quote detail call only.
+class QuoteFollowUpAttempt {
+  const QuoteFollowUpAttempt({
+    required this.outcome,
+    required this.recordedAt,
+    this.note,
+  });
+
+  final String outcome;
+
+  /// When Aera recorded the call, which may be later than when it was made.
+  final DateTime recordedAt;
+  final String? note;
+
+  factory QuoteFollowUpAttempt.fromJson(Map<String, dynamic> json) {
+    final note = (json['note'] as String?)?.trim();
+    return QuoteFollowUpAttempt(
+      outcome: json['outcome'] as String? ?? '',
+      recordedAt: DateTime.parse(json['createdAt'] as String).toLocal(),
+      note: (note == null || note.isEmpty) ? null : note,
+    );
+  }
+}
+
 class Quote {
   const Quote({
     required this.id,
@@ -140,6 +164,7 @@ class Quote {
     this.job,
     this.items = const [],
     this.approvalEvents = const [],
+    this.followUpAttempts = const [],
     this.depositType = 'NONE',
     this.depositValue = 0,
     this.depositMinor,
@@ -172,6 +197,10 @@ class Quote {
   final QuoteJobRef? job;
   final List<QuoteItem> items;
   final List<QuoteApprovalEvent> approvalEvents;
+
+  /// Newest first. Empty on every response except the quote detail call, so
+  /// empty never proves that nobody was called.
+  final List<QuoteFollowUpAttempt> followUpAttempts;
 
   factory Quote.fromJson(Map<String, dynamic> json) => Quote(
     id: json['id'] as String,
@@ -229,6 +258,13 @@ class Quote {
     approvalEvents:
         (json['approvalEvents'] as List<dynamic>?)
             ?.map((e) => QuoteApprovalEvent.fromJson(e as Map<String, dynamic>))
+            .toList() ??
+        const [],
+    followUpAttempts:
+        (json['followUpAttempts'] as List<dynamic>?)
+            ?.map(
+              (a) => QuoteFollowUpAttempt.fromJson(a as Map<String, dynamic>),
+            )
             .toList() ??
         const [],
   );
