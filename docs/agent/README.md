@@ -8,7 +8,12 @@
 > - Anything about **Aera** (URLs, parameters, limits, error codes) was read from the code.
 > - Anything about **Retell** is a recollection of Retell's documentation and has **not been checked against a live Retell account**. Every such statement is marked **VERIFY IN DASHBOARD** and has a matching line in the checklist at the end of `runbook.md`. Do not treat a VERIFY item as fact until someone has done the check and written the result down.
 
+> [!CAUTION]
+> **Outbound follow-up calls (Phase 3.5):** do not call real US customers until the shop has confirmed its consent basis with a lawyer. A phone number on file is not proof of consent. Turning `AGENT_FOLLOW_UP_ENABLED` off does **not** stop a list already fetched: stop the dialer too. See `outbound-runbook.md`.
+
 ## The flow
+
+This is the inbound missed-call flow. Outbound follow-up is separate and has its own two files below.
 
 ```text
 Customer calls the shop's own number
@@ -53,9 +58,11 @@ If a shop owner asks for "it should say it's booked": that is not an Aera capabi
 | `agent-prompt.md` | The full Retell prompt/script, with the placeholders to fill per shop |
 | `spoken-failures.md` | One honest spoken line per failure outcome, plus the exact triage lines (safety, urgent) |
 | `runbook.md` | Plain-word human steps to put one shop live, plus the VERIFY checklist |
+| `outbound-prompt.md` | Phase 3.5: the separate outbound quote follow-up script and outcome choice (read at commit `36b1668`) |
+| `outbound-runbook.md` | Phase 3.5: list rules, exact endpoints, n8n/Retell dialing steps, stopping, warnings |
 
 ## Out of scope for this pack
 
-Not built, not described here as existing: pricing, outbound follow-up calls (Phase 3.5), a call-log proof dashboard (Phase 3.4), any escalation beyond the staff notification (no phone call or paging), and any way for the agent to set a priority itself.
+Not described here: pricing, a call-log proof dashboard (Phase 3.4), any escalation beyond the staff notification (no phone call or paging), and any way for the agent to set a priority itself.
 
 **Phase 3.3 (emergency triage) is in this pack.** The agent asks two fixed questions early, says exact safety lines for gas, CO, fire, smoke, sparking and flooding near electrics, and sends a `triage` level (`SAFETY` / `URGENT` / `NORMAL`). The server maps it to request priority, records it, and notifies staff (labelled `SAFETY CALL` or `URGENT`). It is a script followed by a language model, not a guarantee: see `runbook.md` "Known gaps" before describing it to a shop.
