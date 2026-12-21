@@ -50,7 +50,10 @@ const rowSelect = {
 
 type QueueQuote = Prisma.QuoteGetPayload<{ select: typeof rowSelect }>;
 
-function waitingWhere(companyId: string, now: Date): Prisma.QuoteWhereInput {
+export function waitingWhere(
+  companyId: string,
+  now: Date,
+): Prisma.QuoteWhereInput {
   return {
     companyId,
     status: "SENT",

@@ -45,6 +45,7 @@ describe("agent API disabled", () => {
     const paths = [
       "/api/v1/agent/company?dialledNumber=%2B15550001111",
       "/api/v1/agent/availability?dialledNumber=%2B15550001111",
+      "/api/v1/agent/quote-follow-ups?dialledNumber=%2B15550001111",
       "/api/v1/agent/anything-else",
     ];
     for (const path of paths) {
@@ -72,6 +73,14 @@ describe("agent API disabled", () => {
       .send({});
     expect(keyedPost.status).toBe(404);
     expect(keyedPost.body).toEqual(anonymousPost.body);
+
+    // And the follow-up outcome write (Phase 3.5).
+    const followUpPost = await request(app)
+      .post("/api/v1/agent/quote-follow-ups/outcomes")
+      .set("Authorization", `Bearer ${credential.key}`)
+      .send({});
+    expect(followUpPost.status).toBe(404);
+    expect(followUpPost.body.error.code).toBe("NOT_FOUND");
 
     // So is the Retell adapter.
     const anonymousRetell = await request(app)

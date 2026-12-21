@@ -10,6 +10,7 @@
  */
 import { Router } from "express";
 import { z } from "zod";
+import { QuoteFollowUpOutcome } from "../../generated/prisma/index.js";
 import { logger } from "../../common/logger.js";
 import {
   agentPreAuthRateLimiter,
@@ -40,6 +41,11 @@ import {
   getAgentAvailability,
   getAgentCompany,
 } from "./agent.service.js";
+import {
+  FOLLOW_UP_NOTE_MAX_LENGTH,
+  getFollowUpCallList,
+  recordFollowUpOutcome,
+} from "./agent.follow-up.service.js";
 
 const router = Router();
 
@@ -75,6 +81,15 @@ const createRequestBodySchema = z.strictObject({
   unit: unitSchema.optional(),
   // Phase 3.3: a controlled enum, never a priority. Omitted means NORMAL.
   triage: triageSchema.optional(),
+});
+
+// Phase 3.5. strictObject: an unknown key (a price, a phone number) is a 422.
+const followUpOutcomeBodySchema = z.strictObject({
+  dialledNumber: z.string(),
+  quoteId: z.uuid(),
+  callId: z.string().trim().min(1).max(128),
+  outcome: z.enum(QuoteFollowUpOutcome),
+  note: z.string().trim().max(FOLLOW_UP_NOTE_MAX_LENGTH).optional(),
 });
 
 router.use(agentPreAuthRateLimiter);
@@ -163,6 +178,58 @@ router.post(
         customer: data.customer,
         unitRecorded: data.unitRecorded,
         triage: parsed.data.triage ?? "NORMAL",
+      },
+      "Agent write",
+    );
+    response.status(data.replayed ? 200 : 201).json({ data });
+  },
+);
+
+// Phase 3.5: Aera only lists who may be called and records what happened. It
+// never dials.
+router.get(
+  "/quote-follow-ups",
+  agentReadRateLimiter,
+  requireDialledNumber,
+  async (request, response) => {
+    const parsed = companyQuerySchema.safeParse(request.query);
+    if (!parsed.success) throw validationFailed(parsed.error);
+    const agent = request.agent!;
+    const data = await getFollowUpCallList(agent);
+    logger.info(
+      {
+        credentialId: agent.credentialId,
+        companyId: agent.companyId,
+        endpoint: "GET /agent/quote-follow-ups",
+        state: data.state,
+        quoteCount: data.quotes.length,
+        skippedNoUsablePhone: data.skippedNoUsablePhone,
+      },
+      "Agent read",
+    );
+    response.status(200).json({ data });
+  },
+);
+
+router.post(
+  "/quote-follow-ups/outcomes",
+  agentWriteRateLimiter,
+  requireDialledNumberInBody,
+  async (request, response) => {
+    const parsed = followUpOutcomeBodySchema.safeParse(request.body ?? {});
+    if (!parsed.success) throw validationFailed(parsed.error);
+    const { dialledNumber: _dialled, ...input } = parsed.data;
+    void _dialled;
+    const agent = request.agent!;
+    const data = await recordFollowUpOutcome(agent, input);
+    logger.info(
+      {
+        credentialId: agent.credentialId,
+        companyId: agent.companyId,
+        endpoint: "POST /agent/quote-follow-ups/outcomes",
+        quoteId: data.quoteId,
+        outcome: data.outcome,
+        replayed: data.replayed,
       },
       "Agent write",
     );

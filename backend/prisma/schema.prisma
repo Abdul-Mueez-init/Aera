@@ -489,6 +489,7 @@ model Company {
   idempotencyKeys               IdempotencyKey[]
   agentCredentials              AgentCredential[]
   agentActions                  AgentAction[]
+  quoteFollowUpAttempts         QuoteFollowUpAttempt[]
   paymentOperations             PaymentOperation[]
   invoiceReminderClaims         InvoiceReminderClaim[]
   quoteAcceptances              QuoteAcceptance[]
@@ -772,6 +773,7 @@ model Customer {
   equipment                 Equipment[]
   serviceAgreements         ServiceAgreement[]
   agentActions              AgentAction[]
+  quoteFollowUpAttempts     QuoteFollowUpAttempt[]
 
   @@unique([id, companyId])
   @@index([companyId, status])
@@ -1132,6 +1134,7 @@ model Quote {
   approvalEvents       QuoteApprovalEvent[]
   acceptance           QuoteAcceptance?
   invoices             Invoice[]
+  followUpAttempts     QuoteFollowUpAttempt[]
 
   @@unique([id, companyId])
   @@index([companyId, status, createdAt(sort: Desc)])
@@ -2034,6 +2037,7 @@ model AgentCredential {
   createdAt DateTime      @default(now())
   company   Company       @relation(fields: [companyId], references: [id], onDelete: Cascade)
   actions   AgentAction[]
+  followUps QuoteFollowUpAttempt[]
 
   @@unique([id, companyId])
   @@index([companyId, revokedAt])
@@ -2077,4 +2081,41 @@ model AgentAction {
   @@index([companyId, customerId])
   @@index([companyId, requestId])
   @@map("agent_actions")
+}
+
+enum QuoteFollowUpOutcome {
+  INTERESTED
+  DECLINED
+  CALLBACK_LATER
+  NO_ANSWER
+  WRONG_NUMBER
+  DO_NOT_CALL
+}
+
+/// Phase 3.5: one reported follow-up call about a sent quote. Append-only: it
+/// is the audit record, the attempt count and the permanent do-not-call list.
+model QuoteFollowUpAttempt {
+  id              String               @id @default(uuid()) @db.Uuid
+  companyId       String               @db.Uuid
+  quoteId         String               @db.Uuid
+  customerId      String               @db.Uuid
+  credentialId    String               @db.Uuid
+  callId          String
+  outcome         QuoteFollowUpOutcome
+  /// Digits of the customer's number when the outcome was recorded, so a
+  /// block also covers duplicate customer records with the same number.
+  phoneDigits     String?
+  note            String?
+  bodyFingerprint String
+  createdAt       DateTime             @default(now())
+  company         Company              @relation(fields: [companyId], references: [id], onDelete: Cascade)
+  quote           Quote                @relation(fields: [quoteId, companyId], references: [id, companyId], onDelete: Restrict)
+  customer        Customer             @relation(fields: [customerId, companyId], references: [id, companyId], onDelete: Restrict)
+  credential      AgentCredential      @relation(fields: [credentialId, companyId], references: [id, companyId], onDelete: Restrict)
+
+  @@unique([companyId, callId])
+  @@index([companyId, quoteId])
+  @@index([companyId, customerId])
+  @@index([companyId, phoneDigits])
+  @@map("quote_follow_up_attempts")
 }
