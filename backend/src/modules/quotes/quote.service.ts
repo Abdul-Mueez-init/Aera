@@ -355,10 +355,26 @@ export async function listQuotes(
   };
 }
 
+/** Newest follow-up calls shown on a quote; recording is not capped. */
+const FOLLOW_UP_HISTORY_LIMIT = 20;
+
+/**
+ * Manager-only: the route refuses technicians. Follow-up call history is added
+ * here, not to quoteSelect, so no other quote response carries the notes.
+ */
 export async function getQuote(context: AuthContext, quoteId: string) {
   const quote = await prisma.quote.findFirst({
     where: { id: quoteId, companyId: context.companyId },
-    select: quoteSelect,
+    select: {
+      ...quoteSelect,
+      followUpAttempts: {
+        where: { companyId: context.companyId },
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: FOLLOW_UP_HISTORY_LIMIT,
+        // The date is when Aera recorded the call, not when it was dialled.
+        select: { outcome: true, createdAt: true, note: true },
+      },
+    },
   });
   if (!quote) {
     throw new AppError("RESOURCE_NOT_FOUND", "Quote not found", 404);

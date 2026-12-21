@@ -290,6 +290,27 @@ const SECTIONS: ReadonlyArray<{ key: string; fetchPage: PageFetcher }> = [
       }),
   },
   {
+    key: "quoteFollowUpAttempts",
+    fetchPage: (companyId, afterId, take) =>
+      prisma.quoteFollowUpAttempt.findMany({
+        where: { companyId, ...after(afterId) },
+        orderBy: { id: "asc" },
+        take,
+        // phoneDigits is what a do-not-call block is matched on, so it leaves
+        // with the history. callId, bodyFingerprint and credentialId are
+        // internal retry and key bookkeeping.
+        select: {
+          id: true,
+          quoteId: true,
+          customerId: true,
+          outcome: true,
+          phoneDigits: true,
+          note: true,
+          createdAt: true,
+        },
+      }),
+  },
+  {
     key: "invoices",
     fetchPage: (companyId, afterId, take) =>
       prisma.invoice.findMany({

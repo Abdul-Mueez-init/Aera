@@ -272,6 +272,14 @@ const envSchema = z
       .enum(["true", "false"])
       .default("false")
       .transform((value) => value === "true"),
+    // Phase 3.5 — the agent's list of customers to call about unsold quotes.
+    // Separate from AGENT_API_ENABLED (which must also be true) because
+    // calling customers carries more legal risk than answering their calls.
+    // Recording call outcomes is NOT gated by this: a do-not-call must land.
+    AGENT_FOLLOW_UP_ENABLED: z
+      .enum(["true", "false"])
+      .default("false")
+      .transform((value) => value === "true"),
   })
   .superRefine((data, ctx) => {
     // Production/staging must fail closed: without these values the portal

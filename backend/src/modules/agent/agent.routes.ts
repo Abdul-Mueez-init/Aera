@@ -12,6 +12,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { QuoteFollowUpOutcome } from "../../generated/prisma/index.js";
 import { logger } from "../../common/logger.js";
+import { env } from "../../config/env.js";
 import {
   agentPreAuthRateLimiter,
   agentReadRateLimiter,
@@ -186,30 +187,33 @@ router.post(
 );
 
 // Phase 3.5: Aera only lists who may be called and records what happened. It
-// never dials.
-router.get(
-  "/quote-follow-ups",
-  agentReadRateLimiter,
-  requireDialledNumber,
-  async (request, response) => {
-    const parsed = companyQuerySchema.safeParse(request.query);
-    if (!parsed.success) throw validationFailed(parsed.error);
-    const agent = request.agent!;
-    const data = await getFollowUpCallList(agent);
-    logger.info(
-      {
-        credentialId: agent.credentialId,
-        companyId: agent.companyId,
-        endpoint: "GET /agent/quote-follow-ups",
-        state: data.state,
-        quoteCount: data.quotes.length,
-        skippedNoUsablePhone: data.skippedNoUsablePhone,
-      },
-      "Agent read",
-    );
-    response.status(200).json({ data });
-  },
-);
+// never dials. AGENT_FOLLOW_UP_ENABLED gates the call list only: recording
+// stays open so a do-not-call from a call already made is never refused.
+if (env.AGENT_FOLLOW_UP_ENABLED) {
+  router.get(
+    "/quote-follow-ups",
+    agentReadRateLimiter,
+    requireDialledNumber,
+    async (request, response) => {
+      const parsed = companyQuerySchema.safeParse(request.query);
+      if (!parsed.success) throw validationFailed(parsed.error);
+      const agent = request.agent!;
+      const data = await getFollowUpCallList(agent);
+      logger.info(
+        {
+          credentialId: agent.credentialId,
+          companyId: agent.companyId,
+          endpoint: "GET /agent/quote-follow-ups",
+          state: data.state,
+          quoteCount: data.quotes.length,
+          skippedNoUsablePhone: data.skippedNoUsablePhone,
+        },
+        "Agent read",
+      );
+      response.status(200).json({ data });
+    },
+  );
+}
 
 router.post(
   "/quote-follow-ups/outcomes",

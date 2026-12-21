@@ -5,7 +5,7 @@
  */
 import { randomUUID } from "node:crypto";
 import request from "supertest";
-import { afterAll, describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app.js";
 import { prisma } from "../src/db/prisma.js";
 import {
@@ -13,6 +13,8 @@ import {
   streamCompanyExport,
   type ExportSink,
 } from "../src/modules/exports/company-export.service.js";
+
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
 const app = buildApp();
 const createdCompanyIds: string[] = [];
@@ -26,6 +28,7 @@ afterAll(async () => {
   await prisma.payment.deleteMany({ where });
   await prisma.invoice.deleteMany({ where });
   await prisma.job.deleteMany({ where });
+  await prisma.quoteFollowUpAttempt.deleteMany({ where });
   await prisma.quote.deleteMany({ where });
   await prisma.serviceAgreement.deleteMany({ where });
   await prisma.equipment.deleteMany({ where });
@@ -226,6 +229,27 @@ async function seedCompanyData(companyId: string, label: string) {
       sortOrder: 0,
     },
   });
+  const credential = await prisma.agentCredential.create({
+    data: {
+      companyId,
+      label: `agent-${label}`,
+      keyPrefix: "aera_tst",
+      keyHash: `key-hash-secret-${label}-${randomUUID()}`,
+    },
+  });
+  const followUp = await prisma.quoteFollowUpAttempt.create({
+    data: {
+      companyId,
+      quoteId: quote.id,
+      customerId: customer.id,
+      credentialId: credential.id,
+      callId: `call-id-secret-${label}`,
+      outcome: "DO_NOT_CALL",
+      phoneDigits: "15125550100",
+      note: `follow-up note ${label}`,
+      bodyFingerprint: `fingerprint-secret-${label}`,
+    },
+  });
   const job = await prisma.job.create({
     data: {
       companyId,
@@ -304,6 +328,7 @@ async function seedCompanyData(companyId: string, label: string) {
     pricebookItem,
     quote,
     quoteItem,
+    followUp,
     job,
     jobPart,
     visit,
@@ -361,6 +386,7 @@ describe("GET /api/v1/exports/company-data", () => {
       ["jobParts", [seeded.jobPart.id]],
       ["quotes", [seeded.quote.id]],
       ["quoteItems", [seeded.quoteItem.id]],
+      ["quoteFollowUpAttempts", [seeded.followUp.id]],
       ["invoices", [seeded.invoice.id]],
       ["invoiceItems", [seeded.invoiceItem.id]],
       ["payments", [seeded.payment.id]],
@@ -384,6 +410,19 @@ describe("GET /api/v1/exports/company-data", () => {
       rows(doc, "pricebookItems").map((row) => row.unitPriceMinor),
     ).toContain("8900");
 
+    // Follow-up calls: exactly the allowlisted fields.
+    expect(rows(doc, "quoteFollowUpAttempts")).toEqual([
+      {
+        id: seeded.followUp.id,
+        quoteId: seeded.quote.id,
+        customerId: seeded.customer.id,
+        outcome: "DO_NOT_CALL",
+        phoneDigits: "15125550100",
+        note: "follow-up note alpha",
+        createdAt: seeded.followUp.createdAt.toISOString(),
+      },
+    ]);
+
     // Team: the owner and the pending invitee, with plain facts only.
     const team = rows(doc, "teamMembers");
     expect(team.find((row) => row.email === owner.email)?.role).toBe("OWNER");
@@ -395,7 +434,7 @@ describe("GET /api/v1/exports/company-data", () => {
     for (const [key, count] of Object.entries(doc.counts)) {
       expect(rows(doc, key).length, key).toBe(count);
     }
-    expect(Object.keys(doc.counts)).toHaveLength(15);
+    expect(Object.keys(doc.counts)).toHaveLength(16);
   });
 
   it("never includes another company's data", async () => {
@@ -455,6 +494,9 @@ describe("GET /api/v1/exports/company-data", () => {
       "share-token-secret-sec",
       "idempotency-secret-sec",
       "nameplate-secret-key-sec",
+      "key-hash-secret-sec",
+      "call-id-secret-sec",
+      "fingerprint-secret-sec",
     ]) {
       expect(res.raw).not.toContain(secret);
     }
@@ -474,6 +516,10 @@ describe("GET /api/v1/exports/company-data", () => {
       "handshakeFailedAttempts",
       "handshakeLockedUntil",
       "handshakeVersion",
+      "credentialId",
+      "callId",
+      "bodyFingerprint",
+      "keyHash",
     ]) {
       expect(keys.has(forbidden), forbidden).toBe(false);
     }

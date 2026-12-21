@@ -1,6 +1,7 @@
 /**
  * Phase 3.5 - GET /api/v1/agent/quote-follow-ups and
- * POST /api/v1/agent/quote-follow-ups/outcomes.
+ * POST /api/v1/agent/quote-follow-ups/outcomes, and the call history on the
+ * staff quote detail (GET /api/v1/quotes/:quoteId).
  */
 import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -8,6 +9,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
 process.env.AGENT_API_ENABLED = "true";
+process.env.AGENT_FOLLOW_UP_ENABLED = "true";
 
 type App = ReturnType<(typeof import("../src/app.js"))["buildApp"]>;
 type Prisma = (typeof import("../src/db/prisma.js"))["prisma"];
@@ -469,5 +471,137 @@ describe("follow-up outcomes", () => {
     });
     expect(response.status).toBe(403);
     expect(response.body.error.code).toBe("COMPANY_CANCELLED");
+  });
+});
+
+describe("staff quote detail: follow-up history", () => {
+  async function registerOwner() {
+    const id = unique();
+    const response = await request(app)
+      .post("/api/v1/auth/register")
+      .send({
+        email: `history-${id}@example.com`,
+        password: "correct-horse-battery-staple",
+        firstName: "Olive",
+        lastName: "Owner",
+        companyName: `History ${id}`,
+      })
+      .expect(201);
+    const companyId = response.body.data.company.id as string;
+    createdCompanyIds.push(companyId);
+    const { key } = await credentials.issueAgentCredential({
+      companyId,
+      label: "history",
+    });
+    const number = `+1${tenDigits()}`;
+    await prisma.company.update({
+      where: { id: companyId },
+      data: { agentPhoneE164: number },
+    });
+    return {
+      shop: { companyId, number, key },
+      token: response.body.data.accessToken as string,
+    };
+  }
+
+  async function addMember(
+    ownerToken: string,
+    role: "DISPATCHER" | "TECHNICIAN",
+  ) {
+    const email = `history-${role.toLowerCase()}-${unique()}@example.com`;
+    const invite = await request(app)
+      .post("/api/v1/companies/current/invitations")
+      .set("Authorization", `Bearer ${ownerToken}`)
+      .send({ email, firstName: "Team", lastName: "Member", role })
+      .expect(201);
+    const accept = await request(app)
+      .post("/api/v1/auth/accept-invitation")
+      .send({
+        token: invite.body.data.invitationToken,
+        email,
+        password: "TestPassword123!",
+      })
+      .expect(200);
+    return accept.body.data.accessToken as string;
+  }
+
+  const detail = (token: string, quoteId: string) =>
+    request(app)
+      .get(`/api/v1/quotes/${quoteId}`)
+      .set("Authorization", `Bearer ${token}`);
+
+  it("shows outcome, date and note to the owner and dispatcher, newest first", async () => {
+    const { shop, token } = await registerOwner();
+    const { quoteId, customerId } = await seedQuote(shop);
+    const otherQuoteId = await createQuote(shop, customerId);
+    await reportOld(shop, quoteId, "NO_ANSWER");
+    await report(shop, {
+      quoteId,
+      callId: `call-${unique()}`,
+      outcome: "INTERESTED",
+      note: "Call back Friday",
+    }).expect(201);
+    await report(shop, {
+      quoteId: otherQuoteId,
+      callId: `call-${unique()}`,
+      outcome: "DECLINED",
+    }).expect(201);
+
+    const dispatcher = await addMember(token, "DISPATCHER");
+    for (const staff of [token, dispatcher]) {
+      const response = await detail(staff, quoteId).expect(200);
+      expect(response.body.data.followUpAttempts).toEqual([
+        {
+          outcome: "INTERESTED",
+          note: "Call back Friday",
+          createdAt: expect.any(String),
+        },
+        { outcome: "NO_ANSWER", note: null, createdAt: expect.any(String) },
+      ]);
+    }
+  });
+
+  it("is an empty list when the quote was never followed up", async () => {
+    const { shop, token } = await registerOwner();
+    const { quoteId } = await seedQuote(shop);
+
+    const response = await detail(token, quoteId).expect(200);
+
+    expect(response.body.data.followUpAttempts).toEqual([]);
+  });
+
+  it("gives a technician nothing", async () => {
+    const { shop, token } = await registerOwner();
+    const { quoteId } = await seedQuote(shop);
+    await report(shop, {
+      quoteId,
+      callId: `call-${unique()}`,
+      outcome: "DECLINED",
+      note: "private-note",
+    }).expect(201);
+    const technician = await addMember(token, "TECHNICIAN");
+
+    const response = await detail(technician, quoteId);
+
+    expect(response.status).toBe(403);
+    expect(response.body.error.code).toBe("AUTH_FORBIDDEN");
+    expect(response.text).not.toContain("private-note");
+  });
+
+  it("never shows another company's history", async () => {
+    const mine = await registerOwner();
+    const theirs = await registerOwner();
+    const { quoteId } = await seedQuote(theirs.shop);
+    await report(theirs.shop, {
+      quoteId,
+      callId: `call-${unique()}`,
+      outcome: "DECLINED",
+      note: "private-note",
+    }).expect(201);
+
+    const response = await detail(mine.token, quoteId);
+
+    expect(response.status).toBe(404);
+    expect(response.text).not.toContain("private-note");
   });
 });
