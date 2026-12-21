@@ -111,8 +111,12 @@ export async function enqueueNotificationOutbox(input: {
 
 async function processOutbox(): Promise<void> {
   const now = new Date();
+  // A cancelled company's rows are not selected at all: they keep their
+  // status and attempts, send after reopen, and never take up batch slots
+  // that belong to other companies.
   const rows = await prisma.notificationOutbox.findMany({
     where: {
+      company: { cancelledAt: null },
       status: { in: ["QUEUED", "FAILED", "PROVIDER_ACCEPTED"] },
       nextAttemptAt: { lte: now },
     },
@@ -143,6 +147,9 @@ async function processOutbox(): Promise<void> {
         id: row.id,
         status: row.status,
         attempts: row.attempts,
+        // Re-checked in the claim itself: the company may have been
+        // cancelled while earlier rows in this batch were sending.
+        company: { cancelledAt: null },
       },
       data: { status: "PROVIDER_ACCEPTED", attempts: { increment: 1 } },
     });

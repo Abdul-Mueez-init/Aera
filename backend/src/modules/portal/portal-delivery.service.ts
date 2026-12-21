@@ -1,6 +1,7 @@
 import { prisma } from "../../db/prisma.js";
 import { AppError } from "../../common/errors.js";
 import { logger } from "../../common/logger.js";
+import { skipForCancelledCompany } from "../../common/company-state.js";
 import { inProcessQueue } from "../../queue/in-process-queue.adapter.js";
 import type { QueueJob } from "../../queue/queue.port.js";
 import { env } from "../../config/env.js";
@@ -64,7 +65,8 @@ async function writeDeliveryAudit(input: {
   jobId?: string;
   customerId: string;
   grantId?: string;
-  action: "PORTAL_LINK_SENT" | "PORTAL_LINK_SEND_FAILED";
+  action:
+    "PORTAL_LINK_SENT" | "PORTAL_LINK_SEND_FAILED" | "PORTAL_LINK_SKIPPED";
   channel: DeliveryChannel;
   status: string;
 }): Promise<void> {
@@ -93,6 +95,24 @@ async function processPortalLinkDelivery(
   payload: PortalLinkDeliveryJob,
   job: QueueJob<PortalLinkDeliveryJob>,
 ): Promise<void> {
+  if (
+    await skipForCancelledCompany(payload.companyId, "portal link", {
+      grantId: payload.grantId,
+      channel: payload.channel,
+    })
+  ) {
+    await writeDeliveryAudit({
+      companyId: payload.companyId,
+      jobId: payload.jobId,
+      customerId: payload.customerId,
+      grantId: payload.grantId,
+      action: "PORTAL_LINK_SKIPPED",
+      channel: payload.channel,
+      status: "SKIPPED_COMPANY_CANCELLED",
+    });
+    return;
+  }
+
   try {
     if (payload.channel === "SMS") {
       await textbeeSmsAdapter.send({

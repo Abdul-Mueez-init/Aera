@@ -13,6 +13,7 @@ import {
   removeInvalidToken,
 } from "./device-token.service.js";
 import { env } from "../../config/env.js";
+import { skipForCancelledCompany } from "../../common/company-state.js";
 import { enqueueNotificationOutbox } from "./notification-outbox.service.js";
 
 export type NotificationEventType =
@@ -159,6 +160,14 @@ async function dispatchNotification(event: NotificationEvent): Promise<void> {
 async function dispatchEmailNotification(
   event: NotificationEvent,
 ): Promise<void> {
+  if (
+    await skipForCancelledCompany(event.companyId, "notification email", {
+      eventType: event.type,
+    })
+  ) {
+    return;
+  }
+
   const recipients = await resolveRecipients(event);
 
   for (const recipient of recipients) {
@@ -198,6 +207,14 @@ async function dispatchEmailNotification(
 async function dispatchPushNotification(
   event: NotificationEvent,
 ): Promise<void> {
+  if (
+    await skipForCancelledCompany(event.companyId, "push notification", {
+      eventType: event.type,
+    })
+  ) {
+    return;
+  }
+
   const recipients = await resolveRecipients(event);
   if (recipients.length === 0) {
     return;
@@ -242,6 +259,14 @@ async function dispatchPushNotification(
 async function dispatchSmsNotification(
   event: NotificationEvent,
 ): Promise<void> {
+  if (
+    await skipForCancelledCompany(event.companyId, "notification SMS", {
+      eventType: event.type,
+    })
+  ) {
+    return;
+  }
+
   const recipients = await resolveRecipients(event);
   const withPhone = recipients.filter(
     (recipient): recipient is RecipientContact & { phone: string } =>

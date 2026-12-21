@@ -1,6 +1,7 @@
 import { AppError } from "../../common/errors.js";
 import type { AuthContext } from "../../common/auth/auth.types.js";
 import { logger } from "../../common/logger.js";
+import { skipForCancelledCompany } from "../../common/company-state.js";
 import { env } from "../../config/env.js";
 import { prisma } from "../../db/prisma.js";
 import type { Prisma } from "../../generated/prisma/index.js";
@@ -362,6 +363,7 @@ interface HandshakeCodeDeliveryJob {
  * Runs through the in-process queue so delivery can never fail or block
  * the business transition that triggered it. Every outcome is caught and
  * audited per channel (HANDSHAKE_CODE_SENT); this function never throws.
+ * A cancelled company sends nothing and audits HANDSHAKE_CODE_SKIPPED once.
  */
 async function processHandshakeCodeDelivery(
   payload: HandshakeCodeDeliveryJob,
@@ -386,6 +388,23 @@ async function processHandshakeCodeDelivery(
       job.status !== "EN_ROUTE" ||
       job.handshakeVersion !== payload.handshakeVersion
     ) {
+      return;
+    }
+
+    if (
+      await skipForCancelledCompany(job.companyId, "handshake code", {
+        jobId: job.id,
+      })
+    ) {
+      await prisma.portalAuditEvent.create({
+        data: {
+          companyId: job.companyId,
+          jobId: job.id,
+          customerId: job.customerId,
+          action: "HANDSHAKE_CODE_SKIPPED",
+          metadata: { status: "SKIPPED_COMPANY_CANCELLED" },
+        },
+      });
       return;
     }
 

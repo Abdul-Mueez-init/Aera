@@ -1,3 +1,4 @@
+import { isCompanyCancelled } from "../../common/company-state.js";
 import { logger } from "../../common/logger.js";
 import { captureBackgroundError } from "../../common/observability.js";
 import { env } from "../../config/env.js";
@@ -32,11 +33,15 @@ function invoiceIdFromPayload(payload: unknown): string | null {
 }
 
 /**
- * One pass over every company's unpaid invoices that are past due:
+ * One pass over every active (not cancelled) company's unpaid invoices that are past due:
  *  1. flips ISSUED / PARTIALLY_PAID -> OVERDUE (status-guarded, so a payment
  *     that lands mid-sweep is never overwritten);
  *  2. publishes INVOICE_PAYMENT_REMINDER for each one that has not been
  *     reminded within `intervalDays`.
+ *
+ * A cancelled company's invoices are left exactly as they are (no OVERDUE
+ * flip, no claim, no reminder) and are picked up by the first run after it
+ * reopens.
  *
  * Idempotent: dedupe reads the persisted in-app notification rows, so
  * re-running (or a restart) never double-reminds inside the window. Paged
@@ -62,6 +67,7 @@ export async function runInvoiceReminderSweep(
   for (;;) {
     const page = await prisma.invoice.findMany({
       where: {
+        company: { cancelledAt: null },
         status: { in: ["ISSUED", "PARTIALLY_PAID", "OVERDUE"] },
         balanceDueMinor: { gt: BigInt(0) },
         // Phase 7.6 — an open or under-review dispute suppresses reminders.
@@ -86,6 +92,7 @@ export async function runInvoiceReminderSweep(
       const result = await prisma.invoice.updateMany({
         where: {
           id: { in: toMark },
+          company: { cancelledAt: null },
           status: { in: ["ISSUED", "PARTIALLY_PAID"] },
         },
         data: { status: "OVERDUE" },
@@ -121,6 +128,10 @@ export async function runInvoiceReminderSweep(
         select: { id: true },
       });
       if (recentReminder) continue;
+
+      // Cancelled since the page was read: claiming now would use up this
+      // window and hold the reminder back after a reopen.
+      if (await isCompanyCancelled(invoice.companyId)) continue;
 
       let claimed = false;
       try {
