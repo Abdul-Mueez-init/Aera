@@ -8,6 +8,7 @@ import '../../core/widgets/aera_app_bar.dart';
 import '../../core/widgets/aera_button.dart';
 import '../../core/widgets/aera_card.dart';
 import '../../core/widgets/aera_text_field.dart';
+import '../dashboard/providers/get_started_provider.dart';
 import 'data/customers_repository.dart';
 import 'providers/customers_provider.dart';
 
@@ -76,6 +77,9 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
       );
 
       ref.invalidate(customersListProvider);
+      // The dashboard tab stays alive behind this screen, so its checklist
+      // would otherwise keep the old answer.
+      ref.invalidate(getStartedProvider);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
@@ -127,9 +131,11 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
                         color: AeraColors.accent,
                       ),
                       const SizedBox(width: 8),
-                      Text(
-                        'Primary Contact Information',
-                        style: AeraTypography.h3.copyWith(fontSize: 15),
+                      Expanded(
+                        child: Text(
+                          'Primary Contact Information',
+                          style: AeraTypography.h3.copyWith(fontSize: 15),
+                        ),
                       ),
                     ],
                   ),
@@ -176,9 +182,11 @@ class _CreateCustomerScreenState extends ConsumerState<CreateCustomerScreen> {
                         color: AeraColors.accent,
                       ),
                       const SizedBox(width: 8),
-                      Text(
-                        'Primary Service Address',
-                        style: AeraTypography.h3.copyWith(fontSize: 15),
+                      Expanded(
+                        child: Text(
+                          'Primary Service Address',
+                          style: AeraTypography.h3.copyWith(fontSize: 15),
+                        ),
                       ),
                     ],
                   ),

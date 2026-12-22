@@ -5,6 +5,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show debugPrint;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../dashboard/providers/get_started_provider.dart';
 import '../data/customer_import_repository.dart';
 import 'customers_provider.dart';
 
@@ -266,6 +267,10 @@ final customerImportControllerProvider =
       return CustomerImportController(
         ref.watch(customerImportRepositoryProvider),
         ref.watch(importFilePickerProvider),
-        () => ref.invalidate(customersListProvider),
+        () {
+          ref.invalidate(customersListProvider);
+          // The dashboard tab stays alive, so re-check its checklist.
+          ref.invalidate(getStartedProvider);
+        },
       );
     });

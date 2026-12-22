@@ -671,6 +671,9 @@ export async function sendQuote(
     type: "QUOTE_SENT",
     companyId: context.companyId,
     quoteId,
+    // A quote can only be sent again after a decline, so the latest decision
+    // (none on a first send) names this send.
+    occurrenceId: sent.approvalEvents[0]?.id,
   });
   return jsonSafe(sent);
 }
@@ -973,6 +976,7 @@ export async function processQuoteResponse(
 ) {
   const { quoteId, companyId, jobId, action, source, actorUserId } = options;
   const now = options.now ?? new Date();
+  let decisionEventId: string | undefined;
 
   await prisma.$transaction(async (transaction) => {
     const result = await transaction.quote.updateMany({
@@ -1036,7 +1040,7 @@ export async function processQuoteResponse(
       },
     });
 
-    await transaction.quoteApprovalEvent.create({
+    const decision = await transaction.quoteApprovalEvent.create({
       data: {
         companyId,
         quoteId,
@@ -1046,6 +1050,7 @@ export async function processQuoteResponse(
         reason: options.reason?.trim() || null,
       },
     });
+    decisionEventId = decision.id;
 
     if (action === "APPROVED") {
       await transaction.quoteAcceptance.create({
@@ -1191,10 +1196,13 @@ export async function processQuoteResponse(
     }
   });
 
+  // A repeat of a decision already recorded changes nothing: nothing to send.
+  if (!decisionEventId) return;
   void notificationPublisher.publish({
     type: action === "APPROVED" ? "QUOTE_APPROVED" : "QUOTE_DECLINED",
     companyId,
     quoteId,
+    occurrenceId: decisionEventId,
   });
 }
 
@@ -1325,6 +1333,7 @@ export async function askQuoteQuestion(
     type: "REQUEST_INFO_PROVIDED",
     companyId: context.companyId,
     requestId: quote.serviceRequestId,
+    occurrenceId: message.id,
   });
   return jsonSafe(message);
 }

@@ -505,6 +505,7 @@ export async function transitionRequest(
   if (!current)
     throw new AppError("RESOURCE_NOT_FOUND", "Service request not found", 404);
   assertRequestTransition(current.status, toStatus);
+  let statusEventId: string | undefined;
   await prisma.$transaction(async (transaction) => {
     const claimed = await transaction.serviceRequest.updateMany({
       where: {
@@ -524,7 +525,7 @@ export async function transitionRequest(
         409,
       );
     }
-    await transaction.serviceRequestEvent.create({
+    const event = await transaction.serviceRequestEvent.create({
       data: {
         companyId: context.companyId,
         requestId,
@@ -534,6 +535,7 @@ export async function transitionRequest(
         toStatus,
       },
     });
+    statusEventId = event.id;
   });
   // Publish after commit and read the fresh row outside the transaction:
   // getRequest uses the global client, which cannot see uncommitted writes.
@@ -541,6 +543,7 @@ export async function transitionRequest(
     type: "REQUEST_STATUS_CHANGED",
     companyId: context.companyId,
     requestId,
+    occurrenceId: statusEventId,
   });
   return getRequest(context, requestId);
 }

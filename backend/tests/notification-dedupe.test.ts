@@ -9,12 +9,15 @@ import { beforeAll, describe, expect, it, vi } from "vitest";
 vi.hoisted(() => {
   process.env.NOTIFICATION_OUTBOX_ENABLED = "true";
   process.env.COMPLETION_REVIEW_ENABLED = "true";
+  process.env.REQUESTS_ENABLED = "true";
 });
 
 type App = ReturnType<(typeof import("../src/app.js"))["buildApp"]>;
 let app: App;
 let prisma: (typeof import("../src/db/prisma.js"))["prisma"];
 let publisher: (typeof import("../src/modules/notifications/notification.port.js"))["notificationPublisher"];
+let conversation: typeof import("../src/modules/requests/request.conversation.js");
+let quotes: typeof import("../src/modules/quotes/quote.service.js");
 let sweepReminders: (typeof import("../src/modules/invoices/invoice-reminder.service.js"))["runInvoiceReminderSweep"];
 
 beforeAll(async () => {
@@ -23,6 +26,9 @@ beforeAll(async () => {
   publisher = (
     await import("../src/modules/notifications/notification.port.js")
   ).notificationPublisher;
+  conversation =
+    await import("../src/modules/requests/request.conversation.js");
+  quotes = await import("../src/modules/quotes/quote.service.js");
   sweepReminders = (
     await import("../src/modules/invoices/invoice-reminder.service.js")
   ).runInvoiceReminderSweep;
@@ -219,5 +225,164 @@ describe("outbox dedupe per occurrence", () => {
     await expectQueued(opened, 1);
     await publisher.publish({ ...event, disputeId: "second" });
     await expectQueued(opened, 2);
+  });
+
+  async function createServiceRequest(fx: Awaited<ReturnType<typeof seed>>) {
+    const res = await request(app)
+      .post("/api/v1/service-requests")
+      .set(fx.auth)
+      .send({
+        customerId: fx.customerId,
+        serviceAddressId: fx.addressId,
+        title: "No cooling",
+        description: "Warm air",
+        serviceCategory: "AC repair",
+      });
+    expect(res.status).toBe(201);
+    return res.body.data.id as string;
+  }
+
+  it("sends every status change on one request", async () => {
+    const fx = await seed();
+    const requestId = await createServiceRequest(fx);
+    const post = async (path: string, body: object, status = 200) => {
+      const res = await request(app)
+        .post(`/api/v1/service-requests/${requestId}/${path}`)
+        .set(fx.auth)
+        .send(body);
+      expect(res.status).toBe(status);
+    };
+    const changed = queued(fx.companyId, "REQUEST_STATUS_CHANGED");
+
+    await post("request-information", { body: "Which unit?" });
+    await expectQueued(changed, 1);
+    await post("messages", { body: "Never mind, found it" }, 201);
+    await expectQueued(changed, 2);
+    // No status change, so nothing new to say.
+    await post("messages", { body: "See you soon" }, 201);
+    await expectQueued(changed, 2);
+    await post("request-information", { body: "Gate code?" });
+    await expectQueued(changed, 3);
+    // Waiting on the customer can't go straight to inspection: reply first.
+    await post("messages", { body: "Got it" }, 201);
+    await expectQueued(changed, 4);
+    await post("mark-inspection", {});
+    await expectQueued(changed, 5);
+  });
+
+  it("sends every customer reply and quote question", async () => {
+    const fx = await seed();
+    const requestId = await createServiceRequest(fx);
+    const grant = await prisma.portalAccessGrant.create({
+      data: {
+        companyId: fx.companyId,
+        customerId: fx.customerId,
+        scope: "WORKSPACE",
+        linkTokenHash: `nd-link-${unique()}`,
+        linkExpiresAt: new Date(Date.now() + DAY_MS),
+      },
+    });
+    const session = await prisma.portalSession.create({
+      data: {
+        grantId: grant.id,
+        companyId: fx.companyId,
+        customerId: fx.customerId,
+        scope: "WORKSPACE",
+        sessionTokenHash: `nd-session-${unique()}`,
+        lastSeenAt: new Date(),
+        expiresAt: new Date(Date.now() + DAY_MS),
+      },
+    });
+    const portal = {
+      portal: {
+        scope: "WORKSPACE",
+        companyId: fx.companyId,
+        customerId: fx.customerId,
+        sessionId: session.id,
+      },
+    } as unknown as Parameters<typeof conversation.postPortalMessage>[0];
+    const provided = queued(fx.companyId, "REQUEST_INFO_PROVIDED");
+
+    for (const expected of [1, 2]) {
+      const res = await request(app)
+        .post(`/api/v1/service-requests/${requestId}/request-information`)
+        .set(fx.auth)
+        .send({ body: "Which unit?" });
+      expect(res.status).toBe(200);
+      await conversation.postPortalMessage(portal, requestId, "Upstairs");
+      await expectQueued(provided, expected);
+    }
+
+    const quote = await prisma.quote.create({
+      data: {
+        companyId: fx.companyId,
+        customerId: fx.customerId,
+        serviceRequestId: requestId,
+        status: "SENT",
+        subtotalMinor: 100n,
+        totalMinor: 100n,
+        currency: "USD",
+      },
+    });
+    const customer = {
+      companyId: fx.companyId,
+      customerId: fx.customerId,
+      sessionId: session.id,
+    };
+    await quotes.askQuoteQuestion(customer, quote.id, null, "Any warranty?");
+    await expectQueued(provided, 3);
+    await quotes.askQuoteQuestion(customer, quote.id, null, "And labour?");
+    await expectQueued(provided, 4);
+  });
+
+  it("sends every resend and decision on a quote, but not a repeat", async () => {
+    const fx = await seed();
+    const jobId = await createJob(fx);
+    const created = await request(app)
+      .post("/api/v1/quotes")
+      .set(fx.auth)
+      .send({
+        customerId: fx.customerId,
+        jobId,
+        currency: "USD",
+        items: [
+          { description: "Capacitor", quantity: "1", unitPriceMinor: 10000 },
+        ],
+      });
+    expect(created.status).toBe(201);
+    const quoteId = created.body.data.id as string;
+    const post = async (path: string, body: object) => {
+      const res = await request(app)
+        .post(`/api/v1/quotes/${quoteId}/${path}`)
+        .set(fx.auth)
+        .send(body);
+      expect(res.status).toBe(200);
+    };
+    const sent = queued(fx.companyId, "QUOTE_SENT");
+    const declined = queued(fx.companyId, "QUOTE_DECLINED");
+    const approved = queued(fx.companyId, "QUOTE_APPROVED");
+
+    for (const round of [1, 2]) {
+      await post("send", {});
+      await expectQueued(sent, round);
+      await post("respond", { action: "DECLINED" });
+      await expectQueued(declined, round);
+      await post("respond", { action: "DECLINED" });
+      await expectQueued(declined, round);
+    }
+    await post("send", {});
+    await expectQueued(sent, 3);
+    await post("respond", { action: "APPROVED", reason: "Phoned in" });
+    await expectQueued(approved, 1);
+    // The portal path reaches the service even when already decided.
+    await quotes.processQuoteResponse({
+      quoteId,
+      companyId: fx.companyId,
+      jobId,
+      action: "APPROVED",
+      source: "STAFF",
+      actorUserId: fx.ownerId,
+    });
+    await expectQueued(approved, 1);
   });
 });

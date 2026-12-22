@@ -55,7 +55,7 @@ export async function postStaffMessage(
   body: string,
 ) {
   const request = await assertRequest(context.companyId, undefined, requestId);
-  let replied = false;
+  let statusEventId: string | undefined;
   const message = await prisma.$transaction(async (transaction) => {
     const created = await transaction.serviceRequestMessage.create({
       data: {
@@ -76,7 +76,7 @@ export async function postStaffMessage(
         data: { status: "SUBMITTED" },
       });
       if (claimed.count === 1) {
-        await transaction.serviceRequestEvent.create({
+        const event = await transaction.serviceRequestEvent.create({
           data: {
             companyId: context.companyId,
             requestId,
@@ -86,16 +86,17 @@ export async function postStaffMessage(
             toStatus: "SUBMITTED",
           },
         });
-        replied = true;
+        statusEventId = event.id;
       }
     }
     return created;
   });
-  if (replied) {
+  if (statusEventId) {
     void notificationPublisher.publish({
       type: "REQUEST_STATUS_CHANGED",
       companyId: context.companyId,
       requestId,
+      occurrenceId: statusEventId,
     });
   }
   return message;
@@ -112,7 +113,7 @@ export async function postPortalMessage(
     context.customerId,
     requestId,
   );
-  let replied = false;
+  let statusEventId: string | undefined;
   const message = await prisma.$transaction(async (transaction) => {
     const created = await transaction.serviceRequestMessage.create({
       data: {
@@ -133,7 +134,7 @@ export async function postPortalMessage(
         data: { status: "SUBMITTED" },
       });
       if (claimed.count === 1) {
-        await transaction.serviceRequestEvent.create({
+        const event = await transaction.serviceRequestEvent.create({
           data: {
             companyId: context.companyId,
             requestId,
@@ -143,16 +144,17 @@ export async function postPortalMessage(
             metadata: { portalSessionId: context.sessionId },
           },
         });
-        replied = true;
+        statusEventId = event.id;
       }
     }
     return created;
   });
-  if (replied) {
+  if (statusEventId) {
     void notificationPublisher.publish({
       type: "REQUEST_INFO_PROVIDED",
       companyId: context.companyId,
       requestId,
+      occurrenceId: statusEventId,
     });
   }
   return message;
@@ -165,6 +167,7 @@ export async function requestInformation(
 ) {
   const current = await assertRequest(context.companyId, undefined, requestId);
   assertRequestTransition(current.status, "NEEDS_INFO");
+  let statusEventId: string | undefined;
   const message = await prisma.$transaction(async (transaction) => {
     const claimed = await transaction.serviceRequest.updateMany({
       where: {
@@ -181,7 +184,7 @@ export async function requestInformation(
         409,
       );
     }
-    await transaction.serviceRequestEvent.create({
+    const event = await transaction.serviceRequestEvent.create({
       data: {
         companyId: context.companyId,
         requestId,
@@ -191,6 +194,7 @@ export async function requestInformation(
         toStatus: "NEEDS_INFO",
       },
     });
+    statusEventId = event.id;
     return transaction.serviceRequestMessage.create({
       data: {
         companyId: context.companyId,
@@ -205,6 +209,7 @@ export async function requestInformation(
     type: "REQUEST_STATUS_CHANGED",
     companyId: context.companyId,
     requestId,
+    occurrenceId: statusEventId,
   });
   return message;
 }

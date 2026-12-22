@@ -12,7 +12,7 @@
 | Where the key lives | **Only** in the Retell function header configuration (and the operator's password manager). **Never** in this repo, in a prompt, in a ticket, in chat, or in a screenshot. Do not put it in the prompt text: the model must not be able to read it. |
 | Body type (POST) | `Content-Type: application/json`, body ≤ 1 MB |
 | Caching | Every response carries `Cache-Control: no-store` |
-| Feature flag | The whole `/api/v1/agent` tree exists only when `AGENT_API_ENABLED=true` on the server. With the flag off, every path is a plain `404` with **no** `AGENT_AUTH_INVALID` — see "How to tell flag-off from wrong-number" below. |
+| Feature flag | The whole `/api/v1/agent` tree exists only when `AGENT_API_ENABLED=true` on the server. With the flag off, every path answers `404 NOT_FOUND`, never `AGENT_AUTH_INVALID` — see "How to tell flag-off from wrong-number" below. |
 | Rate limits | 300 requests/min per IP before authentication (Retell calls from shared IPs), then **60 reads/min** and **20 writes/min per key** |
 | Daily cap | **100 agent-created requests per shop per rolling 24 h** (`429 AGENT_DAILY_LIMIT`) |
 
@@ -26,7 +26,7 @@
 
 **The shop's number.** One Retell agent serves one shop, and the number that agent answers on is the shop's **agent number** stored in Aera (set by the provisioning script, see `runbook.md`). Throughout, `[[AGENT_NUMBER]]` means that number in E.164 (`+` then digits, e.g. `+15551234567`). Aera does **not** reformat numbers: `(555) 123-4567` or `555-123-4567` is refused.
 
-**How to tell flag-off from wrong-number.** Wrong key: `401 AGENT_AUTH_INVALID`. Right key, wrong or unowned number: `404 RESOURCE_NOT_FOUND` "Not found" (identical for "another shop's number", "nobody's number" and "this shop has no agent number set", on purpose). Flag off: `404` from the framework with no agent error code at all. If a good key gets a bare 404 on every call, check `AGENT_API_ENABLED` first.
+**How to tell flag-off from wrong-number.** Wrong key: `401 AGENT_AUTH_INVALID`. Right key, wrong or unowned number: `404 RESOURCE_NOT_FOUND` "Not found" (identical for "another shop's number", "nobody's number" and "this shop has no agent number set", on purpose). Flag off: `404 NOT_FOUND` "Route not found", the app's answer for any path that does not exist. If a good key gets `404 NOT_FOUND` on every call, check `AGENT_API_ENABLED` first.
 
 ---
 

@@ -60,7 +60,7 @@ Expected: `{"data":{"name":"<shop name>","timezone":"<IANA zone>","state":"ACTIV
 
 | You see | It means |
 |---|---|
-| a bare `404` with no `error.code` | the flag is not on (or the server was not restarted) |
+| `404` `NOT_FOUND` "Route not found" | the flag is not on (or the server was not restarted) |
 | `401` `AGENT_AUTH_INVALID` | wrong, revoked or mistyped key |
 | `404` `RESOURCE_NOT_FOUND` "Not found" | the number is not this key's shop agent number |
 | `422` about `%2B` | the `+` was sent raw |
