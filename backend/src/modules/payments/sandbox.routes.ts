@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { env } from "../../config/env.js";
 import { AppError } from "../../common/errors.js";
+import { isCompanyCancelled } from "../../common/company-state.js";
 import { prisma } from "../../db/prisma.js";
 import {
   markSandboxCheckoutPaid,
@@ -76,6 +77,18 @@ router.post("/checkout/:providerSessionId/pay", async (request, response) => {
   const id = Array.isArray(request.params.providerSessionId)
     ? request.params.providerSessionId[0]
     : request.params.providerSessionId;
+  // Refuse before the provider marks it paid: no money may move.
+  const session = await prisma.paymentSession.findUnique({
+    where: { providerSessionId: id },
+    select: { companyId: true },
+  });
+  if (session && (await isCompanyCancelled(session.companyId))) {
+    throw new AppError(
+      "COMPANY_CANCELLED",
+      "Payments are turned off for this company right now.",
+      403,
+    );
+  }
   const { paymentId } = markSandboxCheckoutPaid(id);
   const remote = await sandboxPaymentProvider.retrieveCheckout!(id);
   const result = await settlePaymentSession(id, {
@@ -85,7 +98,7 @@ router.post("/checkout/:providerSessionId/pay", async (request, response) => {
   });
   response.status(200).type("html").send(`<!doctype html><html><body
 style="font-family:sans-serif;max-width:420px;margin:4rem auto">
-<h1>${result.settled || result.alreadySettled ? "Payment received" : "Payment could not be applied"}</h1>
+<h1>${result.settled || result.alreadySettled || result.held ? "Payment received" : "Payment could not be applied"}</h1>
 <p>You can close this window and return to the portal.</p>
 </body></html>`);
 });

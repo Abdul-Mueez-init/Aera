@@ -391,6 +391,8 @@ export async function sweepExpiredRequestUploads(now = new Date()) {
     where: {
       confirmedAt: null,
       expiresAt: { lt: cutoff },
+      // A cancelled company's data is never deleted.
+      company: { cancelledAt: null },
     },
     select: { id: true, objectKey: true },
     take: 200,

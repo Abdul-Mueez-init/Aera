@@ -19,6 +19,16 @@ const PAYABLE_STATUSES = ["ISSUED", "PARTIALLY_PAID", "OVERDUE"] as const;
 const SESSION_SWEEP_MINUTES = 5;
 const RECONCILE_MIN_AGE_MS = 2 * 60 * 1000;
 
+// Webhook outcomes while a company is cancelled. A held event stays
+// unprocessed and uses no attempts. The "held:" prefix survives failed retries
+// so that a late settlement stays allowed until the event is applied.
+const HELD_PREFIX = "held:";
+const HELD_OUTCOME = `${HELD_PREFIX}company-cancelled`;
+
+function isProcessingError(outcome: string): boolean {
+  return outcome.replace(HELD_PREFIX, "").startsWith("error:");
+}
+
 export function getPaymentProvider(name?: string): PaymentProvider {
   const key = name ?? env.PAYMENT_PROVIDER;
   // Defense in depth: env validation already refuses to boot production
@@ -206,6 +216,8 @@ export async function createCheckoutSession(args: {
 export interface SettleResult {
   settled: boolean;
   alreadySettled?: boolean;
+  /** Nothing was written: the company is cancelled. Retry after reopen. */
+  held?: boolean;
   invoiceId?: string;
   invoiceStatus?: string;
   reason?: string;
@@ -228,6 +240,7 @@ export async function settlePaymentSession(
     amountMinor?: bigint;
     currency?: string;
   },
+  options: { heldWhileCancelled?: boolean } = {},
 ): Promise<SettleResult> {
   try {
     return await prisma.$transaction(async (tx) => {
@@ -248,7 +261,19 @@ export async function settlePaymentSession(
           invoiceId: session.invoiceId,
         };
       }
-      if (session.status !== "OPEN") {
+      // Every settlement path comes through here, so this is the one gate.
+      const company = await tx.company.findUniqueOrThrow({
+        where: { id: session.companyId },
+        select: { cancelledAt: true },
+      });
+      if (company.cancelledAt !== null) {
+        return { settled: false, held: true, invoiceId: session.invoiceId };
+      }
+      // A payment held during cancellation is still owed to the invoice even
+      // if the checkout has expired since.
+      const lateHeldPayment =
+        options.heldWhileCancelled === true && session.status === "EXPIRED";
+      if (session.status !== "OPEN" && !lateHeldPayment) {
         throw new AppError(
           "PAYMENT_SESSION_NOT_OPEN",
           "Payment session is no longer open",
@@ -271,9 +296,9 @@ export async function settlePaymentSession(
       }
 
       // Claim the session: only one committer (webhook, sandbox route or
-      // reconcile sweep) can flip OPEN→COMPLETED.
+      // reconcile sweep) can flip it to COMPLETED.
       const claimed = await tx.paymentSession.updateMany({
-        where: { id: session.id, status: "OPEN" },
+        where: { id: session.id, status: session.status },
         data: { status: "COMPLETED" },
       });
       if (claimed.count !== 1) {
@@ -430,11 +455,17 @@ const WEBHOOK_RETRY_MIN_AGE_MS = 60 * 1000;
  */
 async function applyWebhookEvent(
   provider: PaymentProvider,
-  event: { id: string; companyId: string | null; attempts: number },
+  event: {
+    id: string;
+    companyId: string | null;
+    attempts: number;
+    outcome: string | null;
+  },
   verified: VerifiedWebhook,
 ): Promise<string> {
   let outcome = "ignored";
   let companyId = event.companyId;
+  const wasHeld = event.outcome?.startsWith(HELD_PREFIX) ?? false;
   try {
     if (
       verified.type === "checkout.completed" ||
@@ -448,46 +479,75 @@ async function applyWebhookEvent(
           select: { companyId: true },
         });
         companyId = session?.companyId ?? null;
-        const result = await settlePaymentSession(verified.providerSessionId, {
-          paymentId: verified.paymentId,
-          amountMinor: verified.amountMinor,
-          currency: verified.currency,
-        });
-        outcome = result.settled
-          ? "settled"
-          : result.alreadySettled
-            ? "already-settled"
-            : `rejected:${result.reason ?? "unknown"}`;
+        const result = await settlePaymentSession(
+          verified.providerSessionId,
+          {
+            paymentId: verified.paymentId,
+            amountMinor: verified.amountMinor,
+            currency: verified.currency,
+          },
+          { heldWhileCancelled: wasHeld },
+        );
+        outcome = result.held
+          ? HELD_OUTCOME
+          : result.settled
+            ? "settled"
+            : result.alreadySettled
+              ? "already-settled"
+              : `rejected:${result.reason ?? "unknown"}`;
       }
     } else if (verified.type === "checkout.expired") {
       if (verified.providerSessionId) {
-        const updated = await prisma.paymentSession.updateMany({
-          where: {
-            providerSessionId: verified.providerSessionId,
-            status: "OPEN",
+        const session = await prisma.paymentSession.findUnique({
+          where: { providerSessionId: verified.providerSessionId },
+          select: {
+            companyId: true,
+            company: { select: { cancelledAt: true } },
           },
-          data: { status: "EXPIRED" },
         });
-        outcome = updated.count === 1 ? "expired" : "ignored";
+        companyId = session?.companyId ?? companyId;
+        if (session && session.company.cancelledAt !== null) {
+          outcome = HELD_OUTCOME;
+        } else {
+          const updated = await prisma.paymentSession.updateMany({
+            where: {
+              providerSessionId: verified.providerSessionId,
+              status: "OPEN",
+            },
+            data: { status: "EXPIRED" },
+          });
+          outcome = updated.count === 1 ? "expired" : "ignored";
+        }
       }
     } else if (
       verified.type === "refund.succeeded" ||
-      verified.type === "refund.completed"
+      verified.type === "refund.completed" ||
+      verified.type === "refund.failed"
     ) {
       if (verified.refundId) {
-        const updated = await prisma.refund.updateMany({
-          where: { providerRefundId: verified.refundId, status: "PENDING" },
-          data: { status: "COMPLETED" },
+        const refund = await prisma.refund.findFirst({
+          where: { providerRefundId: verified.refundId },
+          select: {
+            companyId: true,
+            company: { select: { cancelledAt: true } },
+          },
         });
-        outcome = updated.count === 1 ? "refund-completed" : "ignored";
-      }
-    } else if (verified.type === "refund.failed") {
-      if (verified.refundId) {
-        const updated = await prisma.refund.updateMany({
-          where: { providerRefundId: verified.refundId, status: "PENDING" },
-          data: { status: "FAILED" },
-        });
-        outcome = updated.count === 1 ? "refund-failed" : "ignored";
+        companyId = refund?.companyId ?? companyId;
+        if (refund && refund.company.cancelledAt !== null) {
+          outcome = HELD_OUTCOME;
+        } else {
+          const failedRefund = verified.type === "refund.failed";
+          const updated = await prisma.refund.updateMany({
+            where: { providerRefundId: verified.refundId, status: "PENDING" },
+            data: { status: failedRefund ? "FAILED" : "COMPLETED" },
+          });
+          outcome =
+            updated.count !== 1
+              ? "ignored"
+              : failedRefund
+                ? "refund-failed"
+                : "refund-completed";
+        }
       }
     } else {
       logger.info(
@@ -496,7 +556,8 @@ async function applyWebhookEvent(
       );
     }
   } catch (error) {
-    outcome = `error:${error instanceof Error ? error.message : "unknown"}`;
+    const message = error instanceof Error ? error.message : "unknown";
+    outcome = `${wasHeld ? HELD_PREFIX : ""}error:${message}`;
     logger.error(
       { provider: provider.name, eventId: verified.eventId, error },
       "Payment webhook processing failed",
@@ -504,7 +565,15 @@ async function applyWebhookEvent(
     captureBackgroundError(error, "payment-webhook-processing");
   }
 
-  const failed = outcome.startsWith("error:");
+  if (outcome === HELD_OUTCOME) {
+    await prisma.providerWebhookEvent.update({
+      where: { id: event.id },
+      data: { outcome, companyId },
+    });
+    return outcome;
+  }
+
+  const failed = isProcessingError(outcome);
   const attempts = event.attempts + 1;
   const deadLettered = failed && attempts >= WEBHOOK_MAX_ATTEMPTS;
   await prisma.providerWebhookEvent.update({
@@ -586,6 +655,8 @@ export async function sweepUnprocessedWebhookEvents(
       processedAt: null,
       attempts: { lt: WEBHOOK_MAX_ATTEMPTS },
       receivedAt: { lt: new Date(Date.now() - WEBHOOK_RETRY_MIN_AGE_MS) },
+      // Filtered in the query so held events never occupy the batch.
+      OR: [{ companyId: null }, { company: { cancelledAt: null } }],
     },
     take: limit,
     orderBy: { receivedAt: "asc" },
@@ -617,7 +688,7 @@ export async function sweepUnprocessedWebhookEvents(
       };
       const outcome = await applyWebhookEvent(provider, event, verified);
       retried += 1;
-      if (!outcome.startsWith("error:")) succeeded += 1;
+      if (!isProcessingError(outcome)) succeeded += 1;
     } catch (error) {
       logger.warn(
         { eventId: event.eventId, error },
@@ -641,6 +712,8 @@ export async function sweepStalePaymentSessions(
   const stale = await prisma.paymentSession.findMany({
     where: {
       status: "OPEN",
+      // A cancelled company's checkouts are neither settled nor expired.
+      company: { cancelledAt: null },
       OR: [
         { expiresAt: { lt: new Date() } },
         { createdAt: { lt: new Date(Date.now() - RECONCILE_MIN_AGE_MS) } },

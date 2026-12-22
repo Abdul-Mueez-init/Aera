@@ -62,6 +62,9 @@ export async function processPaymentOperation(
       status: { in: ["PENDING", "FAILED"] },
       retryCount: { lt: MAX_RETRIES },
       OR: [{ nextRetryAt: null }, { nextRetryAt: { lte: new Date() } }],
+      // A cancelled company's operations are held exactly as they are and
+      // resume after reopen: no provider call, no attempt used up.
+      company: { cancelledAt: null },
     },
     data: {
       status: "PROCESSING",
@@ -86,7 +89,7 @@ export async function processPaymentOperation(
         status: operation.status,
         retryCount: operation.retryCount,
       },
-      "Payment operation already claimed or exceeds retry limit",
+      "Payment operation not claimed: already taken, out of retries, or company cancelled",
     );
     return;
   }
@@ -192,6 +195,8 @@ export async function processPendingPaymentOperations(
       // re-run could double-charge. Such operations need ledger recovery
       // (or manual reconciliation), not a provider retry.
       providerPaymentId: null,
+      // Filtered in the query so held rows never occupy the batch.
+      company: { cancelledAt: null },
     },
     take: limit,
     orderBy: { createdAt: "asc" },
@@ -226,6 +231,7 @@ export async function processProviderAcceptedOperations(
     where: {
       status: "PROVIDER_ACCEPTED",
       ledgerPaymentId: null,
+      company: { cancelledAt: null },
     },
     take: limit,
     orderBy: { createdAt: "asc" },
@@ -251,6 +257,7 @@ export async function processProviderAcceptedOperations(
             id: operation.id,
             status: "PROVIDER_ACCEPTED",
             ledgerPaymentId: null,
+            company: { cancelledAt: null },
           },
           data: { status: "PROCESSING" },
         });
