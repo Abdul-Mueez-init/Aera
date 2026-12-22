@@ -1,3 +1,4 @@
+import { isCompanyCancelled } from "../../common/company-state.js";
 import { logger } from "../../common/logger.js";
 import { captureBackgroundError } from "../../common/observability.js";
 import { prisma } from "../../db/prisma.js";
@@ -22,6 +23,7 @@ import {
   type AccountingProviderRegistry,
 } from "./accounting-provider.registry.js";
 import {
+  AccountingCompanyCancelledError,
   AccountingConnectionNotConnectedError,
   AccountingConnectionNotFoundError,
   AccountingRecordSyncError,
@@ -77,8 +79,15 @@ import {
  * healthy run longer than 30 minutes would be wrongly recovered, and its
  * worker's own finishRun would later overwrite the recovered row.
  *
- * REFUSALS (thrown, no run row): connection not found, connection not
- * CONNECTED, or a run for the connection already RUNNING (and not stale).
+ * CANCELLED COMPANY. Read from the database before every batch. A run that
+ * sees the cancel stops there: it ends PARTIAL if it created or updated
+ * anything, else FAILED, and the connection row is left untouched. A batch
+ * already under way is finished (at most `batchSize` records). Mappings written
+ * so far are kept, so a sync after reopen continues without duplicates.
+ *
+ * REFUSALS (thrown, no run row): connection not found, company cancelled,
+ * connection not CONNECTED, or a run for the connection already RUNNING (and
+ * not stale).
  */
 
 const DEFAULT_BATCH_SIZE = 200;
@@ -86,6 +95,11 @@ const DEFAULT_BATCH_SIZE = 200;
 const STALE_RUN_AFTER_MS = 30 * 60 * 1000;
 const STALE_RUN_ERROR_SUMMARY = "stale run recovered";
 const MAX_ERROR_MESSAGE_LENGTH = 1000;
+const CANCELLED_STOP_SUMMARY =
+  "Sync stopped: the company account is cancelled. Reopen it, then sync again.";
+
+/** Thrown between batches to end a run; never leaves this module. */
+class StoppedForCancellation extends Error {}
 
 /** Invoice statuses that represent a real, issued receivable. */
 const SYNCABLE_INVOICE_STATUSES: InvoiceStatus[] = [
@@ -150,6 +164,7 @@ export async function runAccountingSync(
   }
   const counts: Counts = { created: 0, updated: 0, skipped: 0, failed: 0 };
   let engineFailure: string | null = null;
+  let stoppedForCancellation = false;
 
   try {
     const client = await registry.resolve(connection);
@@ -171,24 +186,38 @@ export async function runAccountingSync(
     await syncInvoices(context);
     await syncPayments(context);
   } catch (error) {
-    engineFailure = describeError(error);
-    logger.error(
-      {
-        err: error,
+    if (error instanceof StoppedForCancellation) {
+      stoppedForCancellation = true;
+      logger.info(
+        { companyId: connection.companyId, connectionId, runId: run.id },
+        "Accounting sync stopped: company is cancelled",
+      );
+    } else {
+      engineFailure = describeError(error);
+      logger.error(
+        {
+          err: error,
+          companyId: connection.companyId,
+          connectionId,
+          runId: run.id,
+        },
+        "Accounting sync aborted",
+      );
+      captureBackgroundError(error, "accounting-sync", {
         companyId: connection.companyId,
         connectionId,
         runId: run.id,
-      },
-      "Accounting sync aborted",
-    );
-    captureBackgroundError(error, "accounting-sync", {
-      companyId: connection.companyId,
-      connectionId,
-      runId: run.id,
-    });
+      });
+    }
   }
 
-  return finishRun(connection, run, counts, engineFailure);
+  return finishRun(
+    connection,
+    run,
+    counts,
+    engineFailure,
+    stoppedForCancellation,
+  );
 }
 
 /**
@@ -213,6 +242,13 @@ async function startRun(connectionId: string, trigger: AccountingSyncTrigger) {
     });
     if (!connection) {
       throw new AccountingConnectionNotFoundError(connectionId);
+    }
+    const company = await tx.company.findUniqueOrThrow({
+      where: { id: connection.companyId },
+      select: { cancelledAt: true },
+    });
+    if (company.cancelledAt !== null) {
+      throw new AccountingCompanyCancelledError();
     }
     if (connection.status !== "CONNECTED") {
       throw new AccountingConnectionNotConnectedError(
@@ -277,16 +313,39 @@ async function finishRun(
   run: AccountingSyncRun,
   counts: Counts,
   engineFailure: string | null,
+  stoppedForCancellation: boolean,
 ): Promise<AccountingSyncRunResult> {
-  const status = deriveStatus(counts, engineFailure !== null);
-  const errorSummary =
-    engineFailure !== null
+  const status = stoppedForCancellation
+    ? counts.created + counts.updated > 0
+      ? "PARTIAL"
+      : "FAILED"
+    : deriveStatus(counts, engineFailure !== null);
+  const errorSummary = stoppedForCancellation
+    ? CANCELLED_STOP_SUMMARY
+    : engineFailure !== null
       ? `Sync aborted: ${engineFailure}`
       : counts.failed > 0
         ? `${counts.failed} record(s) failed; see this run's error rows`
         : null;
   const finishedAt = new Date();
 
+  // A run stopped by cancellation leaves the connection row as it was.
+  const connectionUpdate = stoppedForCancellation
+    ? []
+    : [
+        prisma.accountingConnection.update({
+          where: {
+            id_companyId: {
+              id: connection.id,
+              companyId: connection.companyId,
+            },
+          },
+          data:
+            status === "FAILED"
+              ? { lastError: errorSummary }
+              : { lastSyncAt: finishedAt, lastError: errorSummary },
+        }),
+      ];
   // One transaction: the run must never be left RUNNING while the connection
   // already shows the outcome, because a lingering RUNNING row blocks all
   // future runs for the connection.
@@ -303,15 +362,7 @@ async function finishRun(
         errorSummary,
       },
     }),
-    prisma.accountingConnection.update({
-      where: {
-        id_companyId: { id: connection.id, companyId: connection.companyId },
-      },
-      data:
-        status === "FAILED"
-          ? { lastError: errorSummary }
-          : { lastSyncAt: finishedAt, lastError: errorSummary },
-    }),
+    ...connectionUpdate,
   ]);
 
   return {
@@ -340,6 +391,12 @@ function deriveStatus(
   return healthy === 0 ? "FAILED" : "PARTIAL";
 }
 
+async function stopIfCancelled(context: SyncContext): Promise<void> {
+  if (await isCompanyCancelled(context.companyId)) {
+    throw new StoppedForCancellation();
+  }
+}
+
 // ---------------------------------------------------------------- customers
 
 async function syncCustomers(context: SyncContext): Promise<void> {
@@ -356,6 +413,7 @@ async function syncCustomers(context: SyncContext): Promise<void> {
     }),
   );
   for await (const customers of pagesOfCustomers) {
+    await stopIfCancelled(context);
     const mappings = await loadMappings(
       context,
       "CUSTOMER",
@@ -423,6 +481,7 @@ async function syncInvoices(context: SyncContext): Promise<void> {
     }),
   );
   for await (const invoices of pagesOfInvoices) {
+    await stopIfCancelled(context);
     const invoiceMappings = await loadMappings(
       context,
       "INVOICE",
@@ -493,6 +552,7 @@ async function syncPayments(context: SyncContext): Promise<void> {
     }),
   );
   for await (const payments of pagesOfPayments) {
+    await stopIfCancelled(context);
     const paymentMappings = await loadMappings(
       context,
       "PAYMENT",

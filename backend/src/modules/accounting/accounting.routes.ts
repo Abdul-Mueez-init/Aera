@@ -132,6 +132,12 @@ function buildPages(label: string): Record<PageKey, Page> {
       title: `Only the owner can connect ${label}`,
       message: "Sign in to Aera as the owner of the company and try again.",
     },
+    COMPANY_CANCELLED: {
+      status: 403,
+      title: `${label} was not connected`,
+      message:
+        "This company's account is cancelled, so changes are turned off. Reopen the account, then try connecting again.",
+    },
     PROVIDER_UNAVAILABLE: {
       status: 502,
       title: `${label} is not responding`,

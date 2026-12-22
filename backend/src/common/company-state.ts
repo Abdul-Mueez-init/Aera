@@ -1,3 +1,4 @@
+import type { Prisma } from "../generated/prisma/index.js";
 import { prisma } from "../db/prisma.js";
 import { logger } from "./logger.js";
 
@@ -12,6 +13,22 @@ export async function isCompanyCancelled(companyId: string): Promise<boolean> {
     select: { cancelledAt: true },
   });
   return (company?.cancelledAt ?? null) !== null;
+}
+
+/**
+ * For a write that must not land after a cancel. Call inside the writing
+ * transaction: the share lock makes a concurrent cancel wait until that
+ * transaction ends, and a cancel that committed first is seen here. A company
+ * that does not exist counts as cancelled.
+ */
+export async function isCompanyCancelledForWrite(
+  tx: Prisma.TransactionClient,
+  companyId: string,
+): Promise<boolean> {
+  const rows = await tx.$queryRaw<{ cancelled: boolean }[]>`
+    SELECT "cancelledAt" IS NOT NULL AS cancelled
+    FROM "companies" WHERE "id" = ${companyId}::uuid FOR SHARE`;
+  return rows[0]?.cancelled ?? true;
 }
 
 /**

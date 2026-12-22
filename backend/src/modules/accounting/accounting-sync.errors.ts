@@ -33,6 +33,18 @@ export class AccountingConnectionNotConnectedError extends AppError {
   }
 }
 
+/** A cancelled company is read-only: nothing is sent to its accounting system. */
+export class AccountingCompanyCancelledError extends AppError {
+  constructor() {
+    super(
+      "COMPANY_CANCELLED",
+      "This company's account is cancelled, so accounting sync is turned off",
+      403,
+    );
+    this.name = "AccountingCompanyCancelledError";
+  }
+}
+
 /**
  * Another run for the same connection is still RUNNING. `runningRunId` is also
  * sent to the client as `data.runningRunId` (AppError's structured payload), so

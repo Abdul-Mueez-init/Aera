@@ -21,6 +21,10 @@
  *     never overwritten or resurrected.
  */
 import type { AccountingConnection } from "../../generated/prisma/index.js";
+import {
+  isCompanyCancelled,
+  isCompanyCancelledForWrite,
+} from "../../common/company-state.js";
 import { AppError } from "../../common/errors.js";
 import { logger } from "../../common/logger.js";
 import {
@@ -163,6 +167,7 @@ export function buildQboAuthorizeUrl(
 export type QboCallbackFailure =
   | "STATE_INVALID"
   | "NOT_OWNER"
+  | "COMPANY_CANCELLED"
   | "CODE_REJECTED"
   | "PROVIDER_UNAVAILABLE"
   | "NOT_CONFIGURED";
@@ -196,6 +201,10 @@ export async function completeQboConnection(
     select: { id: true },
   });
   if (!owner) return { ok: false, reason: "NOT_OWNER" };
+  // Before the single-use code is spent.
+  if (await isCompanyCancelled(subject.companyId)) {
+    return { ok: false, reason: "COMPANY_CANCELLED" };
+  }
 
   const context = qboTokenContext(subject.companyId);
   let config: QboConfig;
@@ -232,6 +241,10 @@ export async function completeQboConnection(
   const refreshTokenEncrypted = encryptToken(tokens.refreshToken, context);
 
   const realmChanged = await prisma.$transaction(async (tx) => {
+    // Rechecked here: the company may have been cancelled during the exchange.
+    // Nothing is written, so an existing connection stays exactly as it was.
+    if (await isCompanyCancelledForWrite(tx, subject.companyId)) return null;
+
     const existing = await tx.accountingConnection.findUnique({
       where: {
         companyId_provider: {
@@ -280,6 +293,8 @@ export async function completeQboConnection(
     });
     return changed;
   });
+
+  if (realmChanged === null) return { ok: false, reason: "COMPANY_CANCELLED" };
 
   logger.info(
     { companyId: subject.companyId, provider: QBO_PROVIDER, realmChanged },
