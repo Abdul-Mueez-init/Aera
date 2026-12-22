@@ -3,7 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../src/app.js";
 import { env } from "../src/config/env.js";
 import { resendEmailAdapter } from "../src/modules/notifications/resend-email.adapter.js";
-import { buildNotificationEmail } from "../src/modules/notifications/email-templates.js";
+import {
+  buildNotificationEmail,
+  buildPasswordResetEmail,
+} from "../src/modules/notifications/email-templates.js";
+import { prisma } from "../src/db/prisma.js";
 
 const app = buildApp();
 
@@ -106,6 +110,74 @@ describe("resendEmailAdapter", () => {
         text: "Hi",
       }),
     ).rejects.toThrow(/422/);
+  });
+});
+
+describe("email HTML escaping", () => {
+  const PAYLOAD = `<script>alert("x")</script>`;
+  const ESCAPED = "&lt;script&gt;alert(&quot;x&quot;)&lt;/script&gt;";
+
+  it("escapes a request title and customer name, leaving the text part as typed", async () => {
+    const owner = await registerOwner("email-escape");
+    const ownerAuth = { Authorization: `Bearer ${owner.accessToken}` };
+    const customer = await request(app)
+      .post("/api/v1/customers")
+      .set(ownerAuth)
+      .send({ firstName: "<img src=x>", lastName: "Ahmed" });
+    expect(customer.status).toBe(201);
+    const customerId = customer.body.data.id as string;
+    const me = await request(app).get("/api/v1/auth/me").set(ownerAuth);
+    const companyId = me.body.data.company.id as string;
+    const address = await prisma.serviceAddress.create({
+      data: {
+        companyId,
+        customerId,
+        label: "Home",
+        line1: "1 Main St",
+        city: "Austin",
+        countryCode: "US",
+      },
+    });
+    const serviceRequest = await prisma.serviceRequest.create({
+      data: {
+        companyId,
+        customerId,
+        serviceAddressId: address.id,
+        requestNumber: 1,
+        title: PAYLOAD,
+        description: "AC is warm",
+        serviceCategory: "HVAC",
+        source: "PHONE",
+      },
+    });
+
+    const message = await buildNotificationEmail(
+      {
+        type: "REQUEST_STATUS_CHANGED",
+        companyId,
+        requestId: serviceRequest.id,
+      },
+      { email: "owner@example.com", firstName: "Owner" },
+    );
+
+    expect(message!.html).not.toContain("<script");
+    expect(message!.html).not.toContain("<img");
+    expect(message!.html).toContain(ESCAPED);
+    expect(message!.html).toContain("&lt;img src=x&gt; Ahmed");
+    expect(message!.text).toContain(PAYLOAD);
+  });
+
+  it("escapes the password reset greeting once and keeps the code highlighted", () => {
+    const message = buildPasswordResetEmail({
+      to: "a@example.com",
+      firstName: "O'Brien <b>",
+      code: "123456",
+      ttlMinutes: 10,
+    });
+    expect(message.html).toContain("Hi O&#39;Brien &lt;b&gt;,");
+    expect(message.html).not.toContain("&amp;lt;");
+    expect(message.html).toMatch(/<strong [^>]*>123456<\/strong>/);
+    expect(message.text).toContain("123456");
   });
 });
 

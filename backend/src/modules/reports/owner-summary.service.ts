@@ -1,6 +1,7 @@
 import { divideMinorRounded } from "../../common/money/money.service.js";
 import { prisma } from "../../db/prisma.js";
 import { listRenewalsDue } from "../agreements/agreement.service.js";
+import { waitingWhere } from "../quotes/quote-follow-up.service.js";
 import {
   dayBoundsInTimezone,
   getCompanyTimezone,
@@ -116,11 +117,7 @@ async function unansweredQuotes(
   currency: string,
   now: Date,
 ) {
-  const unanswered = {
-    companyId,
-    status: "SENT" as const,
-    OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
-  };
+  const unanswered = waitingWhere(companyId, now);
   const [totals, otherCurrencyCount] = await Promise.all([
     prisma.quote.aggregate({
       where: { ...unanswered, currency },

@@ -6,10 +6,9 @@ import { prisma } from "../../db/prisma.js";
  * Task 1.16a — the "quotes to follow up" queue. Read-only: it never writes
  * (no lazy EXPIRED flip, no sending). Two buckets:
  *
- * WAITING  — SENT, unanswered, not expired. The predicate is deliberately the
- *            same as the owner summary's `unsoldQuotes` (SENT and
- *            expiresAt null or in the future), so the two numbers agree.
- *            Oldest `sentAt` first.
+ * WAITING  — SENT, unanswered, not expired. `waitingWhere` is also what the
+ *            owner summary's `unsoldQuotes` and the agent's call list use, so
+ *            the three agree. Oldest `sentAt` first.
  *
  * APPROVED_UNINVOICED — "stuck approvals": APPROVED, not superseded by a
  *            revision, not a CHANGE_ORDER (change orders fold into the job's
@@ -17,6 +16,10 @@ import { prisma } from "../../db/prisma.js";
  *            yet or every linked job is COMPLETED. A job that is still
  *            scheduled or in progress is normal work, not a stall.
  *            Oldest `approvedAt` first.
+ *
+ * Neither bucket lists a quote for cancelled work: a linked job or the quote's
+ * service request is CANCELLED. `basisJobId` (the job the findings came from)
+ * is not a link in this sense.
  *
  * A quote's linked jobs are `Quote.jobId` and the job whose `sourceQuoteId`
  * is the quote (normally the same job). A STANDARD invoice is linked when it
@@ -50,6 +53,17 @@ const rowSelect = {
 
 type QueueQuote = Prisma.QuoteGetPayload<{ select: typeof rowSelect }>;
 
+const NOT_ON_CANCELLED_WORK: Prisma.QuoteWhereInput[] = [
+  { OR: [{ jobId: null }, { job: { is: { status: { not: "CANCELLED" } } } }] },
+  { sourceJobs: { none: { status: "CANCELLED" } } },
+  {
+    OR: [
+      { serviceRequestId: null },
+      { serviceRequest: { is: { status: { not: "CANCELLED" } } } },
+    ],
+  },
+];
+
 export function waitingWhere(
   companyId: string,
   now: Date,
@@ -58,6 +72,7 @@ export function waitingWhere(
     companyId,
     status: "SENT",
     OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+    AND: NOT_ON_CANCELLED_WORK,
   };
 }
 
@@ -70,6 +85,7 @@ function approvedUninvoicedWhere(companyId: string): Prisma.QuoteWhereInput {
     kind: { not: "CHANGE_ORDER" },
     invoices: { none: standardInvoice },
     AND: [
+      ...NOT_ON_CANCELLED_WORK,
       // The job on the quote itself: absent, or completed and not invoiced.
       {
         OR: [

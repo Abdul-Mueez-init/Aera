@@ -152,6 +152,7 @@ export async function runInvoiceReminderSweep(
         type: "INVOICE_PAYMENT_REMINDER",
         companyId: invoice.companyId,
         invoiceId: invoice.id,
+        occurrenceId: windowStart.toISOString(),
       });
       remindersEnqueued += 1;
     }

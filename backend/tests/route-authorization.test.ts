@@ -284,9 +284,10 @@ describe("Phase B2: Route Authorization Matrix & Function-Level Policies", () =>
     expect(viewRes.status).toBe(200);
     expect(viewRes.body.data.id).toBe(jobId);
 
-    // Technician response is redacted: no customer email/phone, no invoice financials
+    // Technician response is redacted: no customer email, no invoice
+    // financials. The phone IS present so the assigned technician can call.
     expect(viewRes.body.data.customer).not.toHaveProperty("email");
-    expect(viewRes.body.data.customer).not.toHaveProperty("phone");
+    expect(viewRes.body.data.customer.phone).toBe("+15551234567");
     if (viewRes.body.data.invoices && viewRes.body.data.invoices.length > 0) {
       expect(viewRes.body.data.invoices[0]).not.toHaveProperty("subtotalMinor");
       expect(viewRes.body.data.invoices[0]).not.toHaveProperty("totalMinor");

@@ -42,6 +42,13 @@ export interface NotificationEvent {
   requestId?: string;
   disputeId?: string;
   recipientUserId?: string;
+  /**
+   * Set for events that can happen again for the same record (a second
+   * reschedule, the next reminder window). Take it from stored state (a row
+   * id or its timestamp), never a random value, so that publishing the same
+   * occurrence twice is still deduped.
+   */
+  occurrenceId?: string;
 }
 
 export interface NotificationPublisher {
@@ -355,6 +362,10 @@ export const notificationPublisher: NotificationPublisher = {
                   event.quoteId ?? "",
                   event.invoiceId ?? "",
                   event.requestId ?? "",
+                  // Appended only when present, so keys of one-off events
+                  // match the rows already stored.
+                  ...(event.disputeId ? [event.disputeId] : []),
+                  ...(event.occurrenceId ? [event.occurrenceId] : []),
                 ].join(":"),
               }),
             ),

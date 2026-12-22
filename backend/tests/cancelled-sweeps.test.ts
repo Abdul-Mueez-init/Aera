@@ -23,6 +23,7 @@ let app: App;
 let prisma: (typeof import("../src/db/prisma.js"))["prisma"];
 let sweepUploads: (typeof import("../src/modules/requests/request.media.js"))["sweepExpiredRequestUploads"];
 let sweepPortal: (typeof import("../src/modules/portal/portal-sweep.service.js"))["runPortalSweep"];
+let sweepBooking: (typeof import("../src/modules/scheduling/booking.service.js"))["expireBookingRecords"];
 
 beforeAll(async () => {
   app = (await import("../src/app.js")).buildApp();
@@ -31,6 +32,8 @@ beforeAll(async () => {
     .sweepExpiredRequestUploads;
   sweepPortal = (await import("../src/modules/portal/portal-sweep.service.js"))
     .runPortalSweep;
+  sweepBooking = (await import("../src/modules/scheduling/booking.service.js"))
+    .expireBookingRecords;
 }, 60000);
 
 beforeEach(async () => {
@@ -238,5 +241,58 @@ describe("cancelled company: portal sweep", () => {
     expect(await reasonOf(recentGrant.id)).toBe("ACTIVE");
     expect(await reasonOf(unused.id)).toBe("AUTO_LINK_UNUSED");
     expect(await reasonOf(old.id)).toBe("AUTO_MAX_AGE");
+  });
+});
+
+describe("cancelled company: booking expiry sweep", () => {
+  it("leaves its holds and proposals alone, expires the active one's, and resumes", async () => {
+    const cancelled = await seed();
+    const active = await seed();
+    const overdue = async (fx: Fixture) => {
+      const window = {
+        windowStart: daysFromNow(1),
+        windowEnd: daysFromNow(2),
+      };
+      const hold = await prisma.appointmentHold.create({
+        data: {
+          companyId: fx.companyId,
+          requestId: fx.requestId,
+          expiresAt: daysFromNow(-1),
+          ...window,
+        },
+      });
+      const proposal = await prisma.appointmentProposal.create({
+        data: {
+          companyId: fx.companyId,
+          requestId: fx.requestId,
+          windows: [],
+          expiresAt: daysFromNow(-1),
+        },
+      });
+      return { holdId: hold.id, proposalId: proposal.id };
+    };
+    const statuses = async (ids: { holdId: string; proposalId: string }) => [
+      (
+        await prisma.appointmentHold.findUniqueOrThrow({
+          where: { id: ids.holdId },
+        })
+      ).status,
+      (
+        await prisma.appointmentProposal.findUniqueOrThrow({
+          where: { id: ids.proposalId },
+        })
+      ).status,
+    ];
+    const held = await overdue(cancelled);
+    const swept = await overdue(active);
+    await cancel(cancelled);
+
+    await sweepBooking();
+    expect(await statuses(held)).toEqual(["HELD", "OPEN"]);
+    expect(await statuses(swept)).toEqual(["EXPIRED", "EXPIRED"]);
+
+    await reopen(cancelled);
+    await sweepBooking();
+    expect(await statuses(held)).toEqual(["EXPIRED", "EXPIRED"]);
   });
 });

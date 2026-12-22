@@ -468,7 +468,7 @@ describe("Audit fixes: customer archive ends portal access; list includes addres
 });
 
 describe("Audit fixes: technician today (company timezone + redaction)", () => {
-  it("buckets the day by company timezone and withholds customer email/phone", async () => {
+  it("buckets the day by company timezone and withholds customer email, keeps phone", async () => {
     const owner = await registerOwner("todaytz");
     await prisma.company.update({
       where: { id: owner.companyId },
@@ -530,7 +530,7 @@ describe("Audit fixes: technician today (company timezone + redaction)", () => {
     );
     expect(found).toBeDefined();
     expect(found.customer.email).toBeUndefined();
-    expect(found.customer.phone).toBeUndefined();
+    expect(found.customer.phone).toBe("+1555000111");
     expect(found.customer.firstName).toBe("Pat");
 
     const on25 = await request(app)

@@ -22,18 +22,32 @@ function formatDate(date: Date | null): string {
 // Small, brand-consistent HTML shell (design.md colors: canvas/surface/ink/
 // accent). Deliberately plain — no gradients, no decorative motion — this
 // is transactional email, not marketing.
+//
+// Callers pass plain text only. Everything is HTML-escaped here, so a name,
+// title or note typed by a user (or written by the phone assistant) can never
+// become markup. The text part is left as typed.
+type ShellLine = string | { highlight: string };
+
 function renderShell(
   title: string,
-  lines: string[],
+  lines: ShellLine[],
 ): Pick<EmailMessage, "html" | "text"> {
+  const paragraph = (line: ShellLine) =>
+    typeof line === "string"
+      ? escapeHtml(line)
+      : `<strong style="font-size:24px;letter-spacing:0.12em;color:#151917;">${escapeHtml(line.highlight)}</strong>`;
   const html = `<div style="font-family:-apple-system,Inter,Helvetica,Arial,sans-serif;background:#F6F5F1;padding:32px;">
   <div style="max-width:480px;margin:0 auto;background:#FFFFFF;border:1px solid #DCE0DB;border-radius:18px;padding:32px;">
     <p style="font-size:12px;font-weight:650;letter-spacing:0.05em;text-transform:uppercase;color:#1E5A58;margin:0 0 16px;">Aera</p>
-    <h1 style="font-size:20px;font-weight:650;color:#151917;margin:0 0 16px;">${title}</h1>
-    ${lines.map((line) => `<p style="font-size:15px;line-height:1.5;color:#343B37;margin:0 0 12px;">${line}</p>`).join("\n    ")}
+    <h1 style="font-size:20px;font-weight:650;color:#151917;margin:0 0 16px;">${escapeHtml(title)}</h1>
+    ${lines.map((line) => `<p style="font-size:15px;line-height:1.5;color:#343B37;margin:0 0 12px;">${paragraph(line)}</p>`).join("\n    ")}
   </div>
 </div>`;
-  const text = [title, "", ...lines].join("\n");
+  const text = [
+    title,
+    "",
+    ...lines.map((line) => (typeof line === "string" ? line : line.highlight)),
+  ].join("\n");
   return { html, text };
 }
 
@@ -63,10 +77,10 @@ export function buildPasswordResetEmail(input: {
   const outro = `The code works once and expires in ${input.ttlMinutes} minutes. If you did not ask for this, ignore this email: your password has not changed.`;
 
   const { html } = renderShell(subject, [
-    escapeHtml(greeting),
-    escapeHtml(intro),
-    `<strong style="font-size:24px;letter-spacing:0.12em;color:#151917;">${escapeHtml(input.code)}</strong>`,
-    escapeHtml(outro),
+    greeting,
+    intro,
+    { highlight: input.code },
+    outro,
   ]);
   const text = [subject, "", greeting, intro, "", input.code, "", outro].join(
     "\n",
@@ -85,7 +99,7 @@ export function buildPasswordChangedEmail(input: {
     "Your Aera password was just changed and you were signed out on every device.",
     "If this was not you, request a password reset right away and contact your company administrator.",
   ];
-  const { html } = renderShell(subject, lines.map(escapeHtml));
+  const { html } = renderShell(subject, lines);
   const text = [subject, "", ...lines].join("\n");
   return { to: input.to, subject, html, text };
 }

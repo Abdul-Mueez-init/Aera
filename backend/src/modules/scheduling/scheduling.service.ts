@@ -85,6 +85,8 @@ export interface ScheduleJobTxResult {
   job: { id: string; status: string; assignedTechnicianId: string | null };
   technicianId: string;
   conflicts: Awaited<ReturnType<typeof findConflicts>>;
+  /** Null when the write changed nothing, so there is nothing to announce. */
+  occurrenceId: string | null;
 }
 
 /**
@@ -105,7 +107,13 @@ export async function scheduleJobInTransaction(
 ): Promise<ScheduleJobTxResult> {
   const job = await transaction.job.findFirst({
     where: { id: jobId, companyId: context.companyId },
-    select: { id: true, status: true, assignedTechnicianId: true },
+    select: {
+      id: true,
+      status: true,
+      assignedTechnicianId: true,
+      scheduledStart: true,
+      scheduledEnd: true,
+    },
   });
   if (!job) {
     throw new AppError("RESOURCE_NOT_FOUND", "Job not found", 404);
@@ -180,7 +188,18 @@ export async function scheduleJobInTransaction(
     });
   }
 
-  return { job, technicianId, conflicts };
+  const changed =
+    nextStatus !== job.status ||
+    technicianId !== job.assignedTechnicianId ||
+    input.scheduledStart.getTime() !== job.scheduledStart?.getTime() ||
+    input.scheduledEnd.getTime() !== job.scheduledEnd?.getTime();
+  const saved = await transaction.job.findFirstOrThrow({
+    where: { id: jobId, companyId: context.companyId },
+    select: { updatedAt: true },
+  });
+  const occurrenceId = changed ? saved.updatedAt.toISOString() : null;
+
+  return { job, technicianId, conflicts, occurrenceId };
 }
 
 export async function scheduleJob(
@@ -197,13 +216,16 @@ export async function scheduleJob(
         reschedule,
       }),
     )
-    .then(async ({ technicianId, conflicts }) => {
-      void notificationPublisher.publish({
-        type: reschedule ? "JOB_RESCHEDULED" : "JOB_SCHEDULED",
-        companyId: context.companyId,
-        jobId,
-        recipientUserId: technicianId,
-      });
+    .then(async ({ technicianId, conflicts, occurrenceId }) => {
+      if (occurrenceId) {
+        void notificationPublisher.publish({
+          type: reschedule ? "JOB_RESCHEDULED" : "JOB_SCHEDULED",
+          companyId: context.companyId,
+          jobId,
+          recipientUserId: technicianId,
+          occurrenceId,
+        });
+      }
 
       return {
         job: await getJob(context, jobId),

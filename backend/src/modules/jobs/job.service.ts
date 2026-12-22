@@ -873,9 +873,10 @@ export async function assignJob(
             })
           : [];
 
-      await transaction.job.update({
+      const saved = await transaction.job.update({
         where: { id: jobId },
         data: { assignedTechnicianId: technicianId },
+        select: { updatedAt: true },
       });
 
       // Reassignment while EN_ROUTE invalidates the previous handshake
@@ -894,6 +895,8 @@ export async function assignJob(
         handshakeVersion: handshakeChanged
           ? job.handshakeVersion + 1
           : undefined,
+        assigneeChanged: technicianId !== job.assignedTechnicianId,
+        savedAt: saved.updatedAt,
       };
     })
     .then(
@@ -902,17 +905,23 @@ export async function assignJob(
         technicianId,
         handshakeChanged,
         handshakeVersion,
+        assigneeChanged,
+        savedAt,
       }) => {
         if (handshakeChanged) {
           queueHandshakeCodeDelivery(jobId, handshakeVersion!);
         }
         await clearJobTracking(jobId, context.companyId);
-        void notificationPublisher.publish({
-          type: "JOB_ASSIGNED",
-          companyId: context.companyId,
-          jobId,
-          recipientUserId: technicianId ?? undefined,
-        });
+        if (assigneeChanged) {
+          void notificationPublisher.publish({
+            type: "JOB_ASSIGNED",
+            companyId: context.companyId,
+            jobId,
+            recipientUserId: technicianId ?? undefined,
+            // Unassigning goes to the office and keeps its once-per-job key.
+            occurrenceId: technicianId ? savedAt.toISOString() : undefined,
+          });
+        }
         return {
           job: await getJob(context, jobId),
           warnings: conflicts.map((conflict) => ({
@@ -1511,6 +1520,7 @@ export async function reviewCompletedJob(
       companyId: context.companyId,
       jobId,
       recipientUserId: current.assignedTechnicianId,
+      occurrenceId: updated.reviewedAt?.toISOString(),
     });
   }
   return getJob(context, updated.id);
@@ -1602,6 +1612,7 @@ export async function createJobChangeRequest(
     type: "JOB_CHANGE_REQUEST_SUBMITTED",
     companyId: context.companyId,
     jobId,
+    occurrenceId: changeRequest.id,
   });
   return jsonSafe(changeRequest);
 }

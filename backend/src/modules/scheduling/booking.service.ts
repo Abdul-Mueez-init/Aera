@@ -254,19 +254,24 @@ export async function getAvailability(
       let segments = [interval];
       for (const off of blocked) {
         segments = segments.flatMap((segment) => {
-          if (off.endsAt <= segment.startsAt || off.startsAt >= segment.endsAt) {
+          if (
+            off.endsAt <= segment.startsAt ||
+            off.startsAt >= segment.endsAt
+          ) {
             return [segment];
           }
           const parts: Array<{ startsAt: Date; endsAt: Date }> = [];
           if (off.startsAt > segment.startsAt) {
             parts.push({
               startsAt: segment.startsAt,
-              endsAt: off.startsAt < segment.endsAt ? off.startsAt : segment.endsAt,
+              endsAt:
+                off.startsAt < segment.endsAt ? off.startsAt : segment.endsAt,
             });
           }
           if (off.endsAt < segment.endsAt) {
             parts.push({
-              startsAt: off.endsAt > segment.startsAt ? off.endsAt : segment.startsAt,
+              startsAt:
+                off.endsAt > segment.startsAt ? off.endsAt : segment.startsAt,
               endsAt: segment.endsAt,
             });
           }
@@ -639,6 +644,7 @@ export async function confirmHold(
       companyId: context.companyId,
       jobId: scheduledJob.jobId,
       recipientUserId: scheduledJob.technicianId,
+      occurrenceId: confirmed.id,
     });
   }
   return confirmed;
@@ -682,6 +688,7 @@ export async function requestCustomerReschedule(
     type: "JOB_RESCHEDULED",
     companyId: context.companyId,
     jobId,
+    occurrenceId: proposal.id,
   });
   return jsonSafe(proposal);
 }
@@ -716,12 +723,23 @@ export async function listProposals(
 
 export async function expireBookingRecords() {
   const now = new Date();
+  // A cancelled company is read-only: its rows are left as they are and are
+  // expired by the first run after it reopens. Availability already ignores
+  // anything past expiresAt, so no slot stays blocked meanwhile.
   await prisma.appointmentHold.updateMany({
-    where: { status: "HELD", expiresAt: { lte: now } },
+    where: {
+      company: { cancelledAt: null },
+      status: "HELD",
+      expiresAt: { lte: now },
+    },
     data: { status: "EXPIRED" },
   });
   await prisma.appointmentProposal.updateMany({
-    where: { status: "OPEN", expiresAt: { lte: now } },
+    where: {
+      company: { cancelledAt: null },
+      status: "OPEN",
+      expiresAt: { lte: now },
+    },
     data: { status: "EXPIRED" },
   });
 }

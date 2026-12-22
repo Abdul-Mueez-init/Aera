@@ -8,6 +8,9 @@ import request from "supertest";
 import { afterAll, describe, expect, it } from "vitest";
 import { buildApp } from "../src/app.js";
 import { prisma } from "../src/db/prisma.js";
+import type { AgentContext } from "../src/modules/agent/agent.auth.js";
+import { getFollowUpCallList } from "../src/modules/agent/agent.follow-up.service.js";
+import { getOwnerSummary } from "../src/modules/reports/owner-summary.service.js";
 
 const app = buildApp();
 const createdCompanyIds: string[] = [];
@@ -620,5 +623,93 @@ describe("GET /api/v1/quotes/follow-up-queue", () => {
         meta: { page: 1, pageSize: 20, total: 0, pageCount: 0 },
       },
     });
+  });
+});
+
+describe("quotes on cancelled work", () => {
+  it("are left out of the office queue, the owner's unsold count and the agent's list", async () => {
+    const owner = await registerOwner("cancelledwork");
+    const { companyId } = owner;
+    let phones = 0;
+    // One customer per quote: the agent lists one quote per phone number.
+    const seed = async (
+      totalMinor: bigint,
+      status: "SENT" | "APPROVED" = "SENT",
+    ) => {
+      const target = await createCustomer(companyId);
+      phones += 1;
+      await prisma.customer.update({
+        where: { id: target.customerId },
+        data: { phone: `+1512555010${phones}` },
+      });
+      const quote = await createQuote(companyId, target, totalMinor, {
+        status,
+        sentAt: ago(10),
+        approvedAt: status === "APPROVED" ? ago(9) : undefined,
+      });
+      return { target, quote };
+    };
+    const linkRequest = async (
+      seeded: Awaited<ReturnType<typeof seed>>,
+      status: "QUOTED" | "CANCELLED",
+    ) => {
+      const serviceRequest = await prisma.serviceRequest.create({
+        data: {
+          companyId,
+          ...seeded.target,
+          requestNumber: sequence++,
+          title: "No cooling",
+          description: "AC is warm",
+          serviceCategory: "HVAC",
+          source: "PHONE",
+          status,
+        },
+      });
+      await prisma.quote.update({
+        where: { id: seeded.quote.id },
+        data: { serviceRequestId: serviceRequest.id },
+      });
+    };
+
+    const live = await seed(100n);
+    await linkRequest(live, "QUOTED");
+
+    const onCancelledJob = await seed(200n);
+    const job = await createJob(companyId, onCancelledJob.target, {
+      status: "CANCELLED",
+    });
+    await prisma.quote.update({
+      where: { id: onCancelledJob.quote.id },
+      data: { jobId: job.id },
+    });
+
+    const spawnedCancelledJob = await seed(400n);
+    await createJob(companyId, spawnedCancelledJob.target, {
+      status: "CANCELLED",
+      sourceQuoteId: spawnedCancelledJob.quote.id,
+    });
+
+    await linkRequest(await seed(800n), "CANCELLED");
+    await linkRequest(await seed(1600n, "APPROVED"), "CANCELLED");
+
+    const res = await queue(owner.token);
+    expect(res.status).toBe(200);
+    expect(res.body.data.waiting.items).toMatchObject([
+      { quoteId: live.quote.id },
+    ]);
+    expect(res.body.data.approvedUninvoiced.items).toEqual([]);
+    expect(res.body.data.summary.totalCount).toBe(1);
+
+    const summary = await getOwnerSummary(companyId, 30);
+    expect(summary.unsoldQuotes).toEqual({
+      count: 1,
+      totalValueMinor: "100",
+    });
+
+    const calls = await getFollowUpCallList({
+      companyId,
+      companyCancelledAt: null,
+    } as AgentContext);
+    expect(calls.quotes.map((call) => call.quoteId)).toEqual([live.quote.id]);
   });
 });
