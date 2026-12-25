@@ -6,7 +6,10 @@ import type { AuthContext } from "../../common/auth/auth.types.js";
 import { createRefund } from "./refund.service.js";
 import { applyPaidInvoiceCredit } from "./invoice-balance.js";
 import { closePortalIfDone } from "../portal/portal.grants.js";
-import { isWorkStillLive } from "../quotes/quote.service.js";
+import {
+  hasPaidDepositAcrossRevisions,
+  isWorkStillLive,
+} from "../quotes/quote.service.js";
 
 type Tx = Prisma.TransactionClient;
 
@@ -96,7 +99,8 @@ export async function ensureDepositInvoice(
  * transaction. When the accepted quote carries a frozen deposit, issue
  * the DEPOSIT invoice and return WAIT — the request stays ACCEPTED with
  * no job until the deposit invoice is paid, at which point the payment
- * settlement path resumes job creation.
+ * settlement path resumes job creation. A deposit already paid on an earlier
+ * version of the quote passes the gate.
  */
 export async function evaluateDepositGate(ctx: {
   companyId: string;
@@ -113,6 +117,11 @@ export async function evaluateDepositGate(ctx: {
   });
   const depositMinor = acceptance?.depositMinor ?? 0n;
   if (depositMinor <= 0n) return { result: "PASS" };
+  if (
+    await hasPaidDepositAcrossRevisions(db as Tx, ctx.companyId, ctx.quoteId)
+  ) {
+    return { result: "PASS" };
+  }
 
   const quote = await db.quote.findFirstOrThrow({
     where: { id: ctx.quoteId, companyId: ctx.companyId },

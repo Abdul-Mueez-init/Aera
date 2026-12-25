@@ -651,7 +651,12 @@ export async function sendQuote(
         },
         select: { status: true },
       });
-      if (request.status !== "QUOTED") {
+      // A revision of accepted work leaves the request ACCEPTED: the earlier
+      // approval stays in force until this one is approved.
+      const revisingAccepted =
+        request.status === "ACCEPTED" &&
+        (await revisesApprovedQuote(transaction, context.companyId, quote));
+      if (request.status !== "QUOTED" && !revisingAccepted) {
         assertRequestTransition(request.status, "QUOTED");
         await transaction.serviceRequest.update({
           where: { id: quote.serviceRequestId! },
@@ -767,7 +772,12 @@ export async function resumeJobAfterDepositPayment(
   }
   const quote = await transaction.quote.findFirst({
     where: { id: invoice.quoteId, companyId: args.companyId },
-    select: { id: true, kind: true, supersedesQuoteId: true },
+    select: {
+      id: true,
+      kind: true,
+      supersedesQuoteId: true,
+      serviceRequestId: true,
+    },
   });
   if (!quote) return;
   // A change order adds to a job; it never stands for one.
@@ -784,6 +794,19 @@ export async function resumeJobAfterDepositPayment(
         invoiceId: args.invoiceId,
         job,
       });
+      return;
+    }
+    // A cancelled, reopened or otherwise unquoted request cannot take a job.
+    // Throwing here would roll the payment back, so the money is recorded and
+    // stays on the paid deposit invoice until a job is billed or staff refund.
+    if (
+      quote.serviceRequestId &&
+      !(await lockRequestOpenForJob(
+        transaction,
+        args.companyId,
+        quote.serviceRequestId,
+      ))
+    ) {
       return;
     }
     // No job yet: a newer approved revision is the contract, so an older
@@ -1091,6 +1114,65 @@ async function findJobAcrossRevisions(
     select: JOB_SUMMARY,
   });
   return { job, newerApproved, chain: [...chain] };
+}
+
+/** True when this quote is a revision and another version was approved. */
+async function revisesApprovedQuote(
+  transaction: Prisma.TransactionClient,
+  companyId: string,
+  quote: { id: string; supersedesQuoteId: string | null },
+): Promise<boolean> {
+  if (!quote.supersedesQuoteId) return false;
+  const { chain } = await findJobAcrossRevisions(transaction, companyId, quote);
+  const approved = await transaction.quote.findFirst({
+    where: { companyId, id: { in: chain }, status: "APPROVED" },
+    select: { id: true },
+  });
+  return approved !== null;
+}
+
+/**
+ * Whether a job can be made for this request now. The row stays locked until
+ * commit, so a cancel cannot slip in between this check and the job.
+ */
+async function lockRequestOpenForJob(
+  transaction: Prisma.TransactionClient,
+  companyId: string,
+  requestId: string,
+): Promise<boolean> {
+  const [request] = await transaction.$queryRaw<{ status: string }[]>`
+    SELECT status::text AS status FROM service_requests
+    WHERE id = ${requestId}::uuid AND "companyId" = ${companyId}::uuid
+    FOR NO KEY UPDATE`;
+  return request?.status === "QUOTED" || request?.status === "ACCEPTED";
+}
+
+/**
+ * True when a deposit is paid, and not refunded, on this quote or any revision
+ * of it, so the same work is not charged a second deposit.
+ */
+export async function hasPaidDepositAcrossRevisions(
+  transaction: Prisma.TransactionClient,
+  companyId: string,
+  quoteId: string,
+): Promise<boolean> {
+  const quote = await transaction.quote.findFirst({
+    where: { id: quoteId, companyId },
+    select: { id: true, supersedesQuoteId: true },
+  });
+  if (!quote) return false;
+  const { chain } = await findJobAcrossRevisions(transaction, companyId, quote);
+  const paid = await transaction.invoice.findFirst({
+    where: {
+      companyId,
+      quoteId: { in: chain },
+      kind: "DEPOSIT",
+      status: "PAID",
+      refunds: { none: { status: { not: "FAILED" } } },
+    },
+    select: { id: true },
+  });
+  return paid !== null;
 }
 
 /**
