@@ -603,7 +603,7 @@ export async function confirmHold(
     if (hold.quoteId) {
       const { resumeAcceptedQuoteBooking } =
         await import("../quotes/quote.service.js");
-      await resumeAcceptedQuoteBooking(transaction, {
+      const resumed = await resumeAcceptedQuoteBooking(transaction, {
         companyId: context.companyId,
         quoteId: hold.quoteId,
         actorUserId: context.userId,
@@ -615,6 +615,9 @@ export async function confirmHold(
             }
           : undefined,
       });
+      // The hold stays HELD and expires on its own. Returning commits the
+      // deposit invoice; the refusal is thrown after the transaction.
+      if (resumed === "DEPOSIT_UNPAID") return null;
     }
 
     await transaction.appointmentHold.update({
@@ -634,6 +637,14 @@ export async function confirmHold(
       },
     });
   });
+
+  if (!confirmed) {
+    throw new AppError(
+      "QUOTE_DEPOSIT_UNPAID",
+      "The deposit for this quote has not been paid yet. Pay the deposit invoice before booking a time.",
+      409,
+    );
+  }
 
   // Side effect after commit — mirrors scheduleJob's post-commit publish.
   if (scheduledJob) {

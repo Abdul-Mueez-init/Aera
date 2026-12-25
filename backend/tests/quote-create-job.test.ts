@@ -11,6 +11,7 @@ process.env.REQUESTS_ENABLED = "true";
 process.env.QUOTE_BEFORE_JOB_ENABLED = "true";
 process.env.BOOKING_ENABLED = "true";
 process.env.DEPOSITS_ENABLED = "true";
+process.env.WORKSPACE_PORTAL_ENABLED = "true";
 
 let app: ReturnType<(typeof import("../src/app.js"))["buildApp"]>;
 let prisma: (typeof import("../src/db/prisma.js"))["prisma"];
@@ -330,5 +331,167 @@ describe("create a job from an approved quote", () => {
     expect(again.status).toBe(200);
     expect(again.body.data.job.id).toBe(made.body.data.job.id);
     expect(await jobCount(company)).toBe(1);
+  });
+});
+
+/** The office or the customer picking a time must not skip the deposit. */
+describe("confirming a self-serve slot with an unpaid deposit", () => {
+  const DEPOSIT = { depositType: "FIXED", depositValue: 5_000 };
+
+  async function waitingQuote() {
+    const company = await setupCompany();
+    await invite(company, "TECHNICIAN");
+    const quote = await approvedQuote(company, DEPOSIT);
+    return { company, ...quote };
+  }
+
+  async function holdSlot(company: Company, quoteId: string, daysAhead = 5) {
+    const windowStart = new Date(Date.now() + daysAhead * 86_400_000);
+    windowStart.setUTCHours(18, 0, 0, 0);
+    const res = await request(app)
+      .post("/api/v1/booking/holds")
+      .set(bearer(company.token))
+      .send({
+        quoteId,
+        windowStart,
+        windowEnd: new Date(windowStart.getTime() + 60 * 60_000),
+      });
+    expect(res.status).toBe(201);
+    return res.body.data.id as string;
+  }
+
+  function confirm(token: string, holdId: string) {
+    return request(app)
+      .post(`/api/v1/booking/holds/${holdId}/confirm`)
+      .set(bearer(token));
+  }
+
+  function depositInvoices(company: Company, quoteId: string) {
+    return prisma.invoice.findMany({
+      where: { companyId: company.companyId, quoteId, kind: "DEPOSIT" },
+    });
+  }
+
+  function holdStatus(holdId: string) {
+    return prisma.appointmentHold
+      .findUniqueOrThrow({ where: { id: holdId } })
+      .then((hold) => hold.status);
+  }
+
+  async function portalSession(company: Company) {
+    const grant = await prisma.portalAccessGrant.create({
+      data: {
+        companyId: company.companyId,
+        customerId: company.customerId,
+        scope: "WORKSPACE",
+        linkTokenHash: `link-${suffix()}`,
+        linkExpiresAt: new Date(Date.now() + 86_400_000),
+        linkConsumedAt: new Date(),
+        status: "ACTIVE",
+      },
+    });
+    const token = `session-${suffix()}`;
+    const { hashToken } =
+      await import("../src/modules/portal/portal.tokens.js");
+    await prisma.portalSession.create({
+      data: {
+        grantId: grant.id,
+        companyId: company.companyId,
+        customerId: company.customerId,
+        scope: "WORKSPACE",
+        sessionTokenHash: hashToken(token),
+        expiresAt: new Date(Date.now() + 86_400_000),
+        lastSeenAt: new Date(),
+      },
+    });
+    return { ...bearer(token), "X-Aera-Portal": "1" };
+  }
+
+  it("refuses the customer, issues one deposit invoice, and paying creates the job", async () => {
+    const { company, quoteId } = await waitingQuote();
+    const holdId = await holdSlot(company, quoteId);
+    const portal = await portalSession(company);
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const res = await request(app)
+        .post(`/api/v1/portal/booking/holds/${holdId}/confirm`)
+        .set(portal);
+      expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe("QUOTE_DEPOSIT_UNPAID");
+    }
+    expect(await jobCount(company)).toBe(0);
+    expect(await holdStatus(holdId)).toBe("HELD");
+    const invoices = await depositInvoices(company, quoteId);
+    expect(invoices).toHaveLength(1);
+    expect(invoices[0]!.status).toBe("ISSUED");
+
+    const paid = await request(app)
+      .post(`/api/v1/invoices/${invoices[0]!.id}/payments`)
+      .set(bearer(company.token))
+      .set("Idempotency-Key", `dep-${suffix()}`)
+      .send({ amountMinor: 5_000, currency: "USD", method: "CASH" });
+    expect(paid.status).toBe(201);
+    expect(await jobCount(company)).toBe(1);
+
+    const booked = await request(app)
+      .post(`/api/v1/portal/booking/holds/${holdId}/confirm`)
+      .set(portal);
+    expect(booked.status).toBe(200);
+    expect(await jobCount(company)).toBe(1);
+  });
+
+  it("refuses the office confirm the same way", async () => {
+    const { company, quoteId } = await waitingQuote();
+    const holdId = await holdSlot(company, quoteId);
+
+    const res = await confirm(company.token, holdId);
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe("QUOTE_DEPOSIT_UNPAID");
+    expect(await jobCount(company)).toBe(0);
+    expect(await depositInvoices(company, quoteId)).toHaveLength(1);
+  });
+
+  it("issues one invoice for parallel confirms on different days", async () => {
+    const { company, quoteId } = await waitingQuote();
+    const holds = [
+      await holdSlot(company, quoteId, 5),
+      await holdSlot(company, quoteId, 6),
+      await holdSlot(company, quoteId, 7),
+    ];
+
+    const results = await Promise.all(
+      holds.map((holdId) => confirm(company.token, holdId)),
+    );
+    expect(results.map((res) => res.status)).toEqual([409, 409, 409]);
+    expect(await depositInvoices(company, quoteId)).toHaveLength(1);
+    expect(await jobCount(company)).toBe(0);
+  });
+
+  it("issues nothing for another company, a cancelled company or a cancelled request", async () => {
+    const { company, quoteId, requestId } = await waitingQuote();
+    const holdId = await holdSlot(company, quoteId);
+    const stranger = await setupCompany();
+
+    expect((await confirm(stranger.token, holdId)).status).toBe(409);
+
+    await prisma.company.update({
+      where: { id: company.companyId },
+      data: { cancelledAt: new Date() },
+    });
+    expect((await confirm(company.token, holdId)).status).toBe(403);
+    await prisma.company.update({
+      where: { id: company.companyId },
+      data: { cancelledAt: null },
+    });
+
+    await prisma.serviceRequest.update({
+      where: { id: requestId },
+      data: { status: "CANCELLED" },
+    });
+    expect((await confirm(company.token, holdId)).status).toBe(422);
+
+    expect(await depositInvoices(company, quoteId)).toHaveLength(0);
+    expect(await jobCount(company)).toBe(0);
+    expect(await holdStatus(holdId)).toBe("HELD");
   });
 });

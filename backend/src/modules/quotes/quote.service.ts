@@ -929,6 +929,35 @@ export async function createJobFromQuote(
 }
 
 /**
+ * True while the accepted quote's deposit is unpaid, issuing the deposit
+ * invoice if acceptance never got that far. The caller must hold the
+ * `quote-job:<quoteId>` advisory lock (so only one invoice is issued) and
+ * must commit, not throw, or the invoice is rolled back.
+ */
+async function isDepositOutstanding(
+  transaction: Prisma.TransactionClient,
+  args: {
+    companyId: string;
+    quoteId: string;
+    serviceRequestId: string | null;
+  },
+): Promise<boolean> {
+  if (!env.DEPOSITS_ENABLED) return false;
+  const paid = await transaction.invoice.findFirst({
+    where: {
+      companyId: args.companyId,
+      quoteId: args.quoteId,
+      kind: "DEPOSIT",
+      status: "PAID",
+    },
+    select: { id: true },
+  });
+  if (paid) return false;
+  const gate = await evaluateDepositGate({ ...args, transaction });
+  return gate.result === "WAIT";
+}
+
+/**
  * Office action: the job for an APPROVED quote that has none (a booking or
  * deposit gate left it waiting). Returns the existing job, `created: false`,
  * when this quote or any revision of it already has one.
@@ -966,7 +995,6 @@ export async function createJobForApprovedQuote(
             serviceRequestId: true,
             customer: { select: { status: true } },
             serviceRequest: { select: { status: true } },
-            acceptance: { select: { depositMinor: true } },
           },
         });
         if (!quote) {
@@ -1058,23 +1086,14 @@ export async function createJobForApprovedQuote(
           );
         }
         if (
-          env.DEPOSITS_ENABLED &&
-          (quote.acceptance?.depositMinor ?? 0n) > 0n
+          await isDepositOutstanding(transaction, {
+            companyId,
+            quoteId,
+            serviceRequestId: quote.serviceRequestId,
+          })
         ) {
-          const paid = await transaction.invoice.findFirst({
-            where: { companyId, quoteId, kind: "DEPOSIT", status: "PAID" },
-            select: { id: true },
-          });
-          if (!paid) {
-            await evaluateDepositGate({
-              companyId,
-              quoteId,
-              serviceRequestId: quote.serviceRequestId,
-              transaction,
-            });
-            // Returned, not thrown: throwing would roll the invoice back.
-            return { depositUnpaid: true as const };
-          }
+          // Returned, not thrown: throwing would roll the invoice back.
+          return { depositUnpaid: true as const };
         }
 
         const made = await createJobFromQuote(transaction, {
@@ -1111,6 +1130,10 @@ export async function createJobForApprovedQuote(
  * Phase 5.5 — resumes an accepted quote whose BookingGate returned WAIT.
  * Called when a SELF_SERVE_WINDOWS hold is confirmed: creates the job
  * (idempotent) and, when the hold carries a technician, schedules it.
+ *
+ * Returns "DEPOSIT_UNPAID" instead of creating a job while the deposit is
+ * owed. The caller must then leave the hold unconfirmed and commit, so the
+ * issued deposit invoice survives.
  */
 export async function resumeAcceptedQuoteBooking(
   transaction: Prisma.TransactionClient,
@@ -1124,10 +1147,25 @@ export async function resumeAcceptedQuoteBooking(
       windowEnd: Date;
     };
   },
-): Promise<{ id: string } | null> {
+): Promise<{ id: string } | "DEPOSIT_UNPAID" | null> {
+  // Same lock as createJobForApprovedQuote, so office and booking serialize.
+  await transaction.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`quote-job:${input.quoteId}`}))`;
+  if (await isCompanyCancelledForWrite(transaction, input.companyId)) {
+    throw new AppError(
+      "COMPANY_CANCELLED",
+      "This company's account is cancelled, so changes are turned off.",
+      403,
+    );
+  }
   const quote = await transaction.quote.findFirst({
     where: { id: input.quoteId, companyId: input.companyId },
-    select: { id: true, status: true, serviceRequestId: true },
+    select: {
+      id: true,
+      status: true,
+      kind: true,
+      serviceRequestId: true,
+      serviceRequest: { select: { status: true } },
+    },
   });
   if (!quote || quote.status !== "APPROVED" || !quote.serviceRequestId) {
     throw new AppError(
@@ -1136,6 +1174,26 @@ export async function resumeAcceptedQuoteBooking(
       409,
     );
   }
+  // Only where a job would otherwise be created now. A closed request falls
+  // through to createJobFromQuote's transition check, with no invoice issued.
+  const wouldCreateJob =
+    quote.kind !== "CHANGE_ORDER" &&
+    ["QUOTED", "ACCEPTED"].includes(quote.serviceRequest?.status ?? "") &&
+    !(await transaction.job.findFirst({
+      where: { companyId: input.companyId, sourceQuoteId: quote.id },
+      select: { id: true },
+    }));
+  if (
+    wouldCreateJob &&
+    (await isDepositOutstanding(transaction, {
+      companyId: input.companyId,
+      quoteId: quote.id,
+      serviceRequestId: quote.serviceRequestId,
+    }))
+  ) {
+    return "DEPOSIT_UNPAID";
+  }
+
   const job = await createJobFromQuote(transaction, input);
   if (job && input.schedule) {
     await transaction.job.updateMany({
