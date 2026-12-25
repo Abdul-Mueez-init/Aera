@@ -6,6 +6,7 @@ import type { AuthContext } from "../../common/auth/auth.types.js";
 import { createRefund } from "./refund.service.js";
 import { applyPaidInvoiceCredit } from "./invoice-balance.js";
 import { closePortalIfDone } from "../portal/portal.grants.js";
+import { isWorkStillLive } from "../quotes/quote.service.js";
 
 type Tx = Prisma.TransactionClient;
 
@@ -249,8 +250,9 @@ export async function depositInvoiceForQuote(
  * The void itself is a status-guarded write under a FOR UPDATE row lock,
  * so concurrent cancels, payment settlement and refund creation
  * serialize. Cancelling an already-VOID invoice is idempotent. When the
- * deposit was still gating an ACCEPTED service request (no job created
- * yet), the request is moved to CANCELLED with a ServiceRequestEvent.
+ * deposit was still gating an ACCEPTED service request (no job for any
+ * revision of the quote, and no newer revision approved), the request is
+ * moved to CANCELLED with a ServiceRequestEvent.
  */
 export async function cancelDepositInvoice(
   context: AuthContext,
@@ -294,8 +296,7 @@ export async function cancelDepositInvoice(
 
   // Refund before voiding: createRefund only accepts PAID/PARTIALLY_PAID
   // invoices, and each refund is independently idempotent/resumable.
-  const refunds: { paymentId: string; refundId: string; status: string }[] =
-    [];
+  const refunds: { paymentId: string; refundId: string; status: string }[] = [];
   if (input.refund) {
     const payments = await prisma.payment.findMany({
       where: { invoiceId: invoice.id, companyId: context.companyId },
@@ -345,14 +346,7 @@ export async function cancelDepositInvoice(
     // worked on after the money is gone.
     let requestCancelled = false;
     if (invoice.serviceRequestId && invoice.quoteId) {
-      const jobExists = await tx.job.findFirst({
-        where: {
-          companyId: context.companyId,
-          sourceQuoteId: invoice.quoteId,
-        },
-        select: { id: true },
-      });
-      if (!jobExists) {
+      if (!(await isWorkStillLive(tx, context.companyId, invoice.quoteId))) {
         const updated = await tx.serviceRequest.updateMany({
           where: {
             id: invoice.serviceRequestId,

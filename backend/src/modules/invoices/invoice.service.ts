@@ -22,7 +22,10 @@ import {
   recomputeInvoiceBalance,
 } from "./invoice-balance.js";
 import { lockJobDepositCredit } from "./deposit.service.js";
-import { resumeJobAfterDepositPayment } from "../quotes/quote.service.js";
+import {
+  quotesInForce,
+  resumeJobAfterDepositPayment,
+} from "../quotes/quote.service.js";
 
 export type InvoiceStatusValue =
   "DRAFT" | "ISSUED" | "PARTIALLY_PAID" | "PAID" | "VOID" | "OVERDUE";
@@ -197,9 +200,9 @@ async function buildInvoiceDraft(
   options: GenerateInvoiceOptions = {},
 ): Promise<InvoiceDraft> {
   const job = await getCompletedJobSource(context, jobId, db);
-  // Phase 6.6 — ALL approved quotes bill (base + change orders), not just
-  // the latest. getCompletedJobSource already filters to APPROVED.
-  const quotes = job.quotes;
+  // Phase 6.6 — base and change orders all bill. A revised quote replaces its
+  // earlier versions. getCompletedJobSource already filters to APPROVED.
+  const quotes = await quotesInForce(db, context.companyId, job.quotes);
   const primaryQuote = quotes[0];
   const currency = primaryQuote?.currency ?? job.parts[0]?.currency ?? "USD";
   const scopeLinesEnabled = env.INVOICE_FROM_SCOPE_ENABLED;
@@ -250,7 +253,9 @@ async function buildInvoiceDraft(
     job.parts.length > 0 &&
     (!scopeLinesEnabled || !hasApprovedScope);
   const billedChangeRequests =
-    scopeLinesEnabled && !hasApprovedChangeOrder ? authorizedChangeRequests : [];
+    scopeLinesEnabled && !hasApprovedChangeOrder
+      ? authorizedChangeRequests
+      : [];
   const unpricedItems: UnpricedInvoiceItem[] = [
     ...(usePartLines ? job.parts : [])
       .filter((part) => part.unitPriceMinor === null)
@@ -484,6 +489,7 @@ async function getCompletedJobSource(
         select: {
           id: true,
           kind: true,
+          supersedesQuoteId: true,
           subtotalMinor: true,
           discountMinor: true,
           taxMinor: true,

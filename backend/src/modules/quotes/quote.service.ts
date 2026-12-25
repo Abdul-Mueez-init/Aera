@@ -773,7 +773,7 @@ export async function resumeJobAfterDepositPayment(
   // A change order adds to a job; it never stands for one.
   if (quote.kind !== "CHANGE_ORDER") {
     await lockRevisionChain(transaction, args.companyId, quote);
-    const { job } = await findJobAcrossRevisions(
+    const { job, chain } = await findJobAcrossRevisions(
       transaction,
       args.companyId,
       quote,
@@ -786,6 +786,29 @@ export async function resumeJobAfterDepositPayment(
       });
       return;
     }
+    // No job yet: a newer approved revision is the contract, so an older
+    // revision's deposit must not create a job on the old terms.
+    const approved = await transaction.quote.findMany({
+      where: {
+        companyId: args.companyId,
+        id: { in: chain },
+        status: "APPROVED",
+        kind: { not: "CHANGE_ORDER" },
+      },
+      orderBy: { approvedAt: "desc" },
+      select: { id: true, kind: true, supersedesQuoteId: true },
+    });
+    const [contract] = await quotesInForce(
+      transaction,
+      args.companyId,
+      approved,
+    );
+    await createJobFromQuote(transaction, {
+      companyId: args.companyId,
+      quoteId: contract?.id ?? quote.id,
+      actorUserId: null,
+    });
+    return;
   }
   await createJobFromQuote(transaction, {
     companyId: args.companyId,
@@ -1067,7 +1090,100 @@ async function findJobAcrossRevisions(
     orderBy: { createdAt: "asc" },
     select: JOB_SUMMARY,
   });
-  return { job, newerApproved };
+  return { job, newerApproved, chain: [...chain] };
+}
+
+/**
+ * The approved quotes that still count. A revision replaces the versions before
+ * it (the latest approval wins between two revisions of one quote); change
+ * orders add to each other and to the base quote. `approved` is newest first.
+ */
+export async function quotesInForce<
+  Q extends { id: string; kind: string; supersedesQuoteId: string | null },
+>(
+  transaction: Prisma.TransactionClient,
+  companyId: string,
+  approved: Q[],
+): Promise<Q[]> {
+  const isChangeOrder = (quote: Q) => quote.kind === "CHANGE_ORDER";
+  const byId = new Map(approved.map((quote) => [quote.id, quote]));
+  const replaced = new Set<string>();
+  const originalOf = new Map<string, string>();
+  for (const quote of approved) {
+    const ids = await quoteAndAncestorIds(transaction, companyId, quote);
+    originalOf.set(quote.id, ids[ids.length - 1]);
+    for (const id of ids.slice(1)) {
+      const older = byId.get(id);
+      if (older && isChangeOrder(older) === isChangeOrder(quote)) {
+        replaced.add(id);
+      }
+    }
+  }
+  const counted = new Set<string>();
+  return approved.filter((quote) => {
+    if (replaced.has(quote.id)) return false;
+    if (isChangeOrder(quote)) return true;
+    const original = originalOf.get(quote.id)!;
+    if (counted.has(original)) return false;
+    counted.add(original);
+    return true;
+  });
+}
+
+/**
+ * For a revision whose work already has a job: links the revision to it, so the
+ * job bills the new terms and no second job is made. `accepted` is true when
+ * another version was approved before, so its deposit and booking steps ran.
+ */
+async function linkRevisionToExistingJob(
+  transaction: Prisma.TransactionClient,
+  companyId: string,
+  quote: { id: string; kind: string; supersedesQuoteId: string | null },
+): Promise<{ accepted: boolean } | null> {
+  if (!quote.supersedesQuoteId || quote.kind === "CHANGE_ORDER") return null;
+  await lockRevisionChain(transaction, companyId, quote);
+  const { job, chain } = await findJobAcrossRevisions(
+    transaction,
+    companyId,
+    quote,
+  );
+  if (!job) return null;
+  await transaction.quote.updateMany({
+    where: { id: quote.id, companyId, jobId: null },
+    data: { jobId: job.id },
+  });
+  const earlier = await transaction.quote.findFirst({
+    where: {
+      companyId,
+      id: { in: chain.filter((id) => id !== quote.id) },
+      status: "APPROVED",
+    },
+    select: { id: true },
+  });
+  return { accepted: earlier !== null };
+}
+
+/**
+ * True when a deposit on this quote no longer decides the request's fate: its
+ * work has a job, or a newer revision has been approved.
+ */
+export async function isWorkStillLive(
+  transaction: Prisma.TransactionClient,
+  companyId: string,
+  quoteId: string,
+): Promise<boolean> {
+  const quote = await transaction.quote.findFirst({
+    where: { id: quoteId, companyId },
+    select: { id: true, supersedesQuoteId: true },
+  });
+  if (!quote) return false;
+  await lockRevisionChain(transaction, companyId, quote);
+  const { job, newerApproved } = await findJobAcrossRevisions(
+    transaction,
+    companyId,
+    quote,
+  );
+  return job !== null || newerApproved;
 }
 
 /**
@@ -1344,6 +1460,7 @@ export async function processQuoteResponse(
         customerId: true,
         serviceRequestId: true,
         kind: true,
+        supersedesQuoteId: true,
         assumptions: true,
         exclusions: true,
         subtotalMinor: true,
@@ -1411,7 +1528,18 @@ export async function processQuoteResponse(
       // A WAIT leaves a durable state — request ACCEPTED, no job — that
       // the gate's completion path resumes via createJobFromQuote.
       let gateWaitReason: string | undefined;
-      for (const gate of QUOTE_ACCEPTANCE_GATES) {
+      const revisedJob = await linkRevisionToExistingJob(
+        transaction,
+        companyId,
+        {
+          id: quoteId,
+          kind: quote.kind,
+          supersedesQuoteId: quote.supersedesQuoteId,
+        },
+      );
+      // Work already accepted and booked as a job is not gated again, so a
+      // revision never asks for a second deposit.
+      for (const gate of revisedJob?.accepted ? [] : QUOTE_ACCEPTANCE_GATES) {
         const verdict = await gate.evaluate({
           companyId,
           quoteId,
@@ -1458,7 +1586,7 @@ export async function processQuoteResponse(
           });
         }
 
-        if (gateWaitReason === undefined) {
+        if (gateWaitReason === undefined && !revisedJob) {
           await createJobFromQuote(transaction, {
             companyId,
             quoteId,
