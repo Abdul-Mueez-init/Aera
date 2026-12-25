@@ -89,9 +89,12 @@ final class PortalInvalid extends PortalResult {
 
 /// Anything else went wrong (network, 5xx, unexpected payload).
 final class PortalFailure extends PortalResult {
-  const PortalFailure(this.message);
+  const PortalFailure(this.message, {this.code});
 
   final String message;
+
+  /// The API's `error.code`, when the server sent one.
+  final String? code;
 }
 
 /// Extracts the one-time token from a portal link fragment.
@@ -583,6 +586,7 @@ class PortalRepository {
     }
     return PortalFailure(
       message ?? 'Request failed with status ${response.statusCode}',
+      code: code,
     );
   }
 

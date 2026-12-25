@@ -957,6 +957,60 @@ async function isDepositOutstanding(
   return gate.result === "WAIT";
 }
 
+const JOB_SUMMARY = { id: true, jobNumber: true, status: true } as const;
+
+/**
+ * The job already made for this quote or any revision of it, and whether a
+ * newer revision has been approved. Office create-job and booking
+ * confirmation both decide from this, so one piece of work gets one job.
+ */
+async function findJobAcrossRevisions(
+  transaction: Prisma.TransactionClient,
+  companyId: string,
+  quote: { id: string; supersedesQuoteId: string | null },
+) {
+  const chain = new Set([quote.id]);
+  let parentId = quote.supersedesQuoteId;
+  while (parentId && !chain.has(parentId)) {
+    chain.add(parentId);
+    const parent = await transaction.quote.findFirst({
+      where: { id: parentId, companyId },
+      select: { supersedesQuoteId: true },
+    });
+    parentId = parent?.supersedesQuoteId ?? null;
+  }
+  let newerApproved = false;
+  let frontier = [...chain];
+  while (frontier.length > 0) {
+    const revisions = await transaction.quote.findMany({
+      where: {
+        companyId,
+        supersedesQuoteId: { in: frontier },
+        id: { notIn: [...chain] },
+      },
+      select: { id: true, status: true },
+    });
+    frontier = revisions.map((revision) => revision.id);
+    for (const revision of revisions) {
+      chain.add(revision.id);
+      if (revision.status === "APPROVED") newerApproved = true;
+    }
+  }
+
+  const job = await transaction.job.findFirst({
+    where: {
+      companyId,
+      OR: [
+        { sourceQuoteId: { in: [...chain] } },
+        { quotes: { some: { id: { in: [...chain] } } } },
+      ],
+    },
+    orderBy: { createdAt: "asc" },
+    select: JOB_SUMMARY,
+  });
+  return { job, newerApproved };
+}
+
 /**
  * Office action: the job for an APPROVED quote that has none (a booking or
  * deposit gate left it waiting). Returns the existing job, `created: false`,
@@ -1008,46 +1062,11 @@ export async function createJobForApprovedQuote(
           );
         }
 
-        const chain = new Set([quote.id]);
-        let parentId = quote.supersedesQuoteId;
-        while (parentId && !chain.has(parentId)) {
-          chain.add(parentId);
-          const parent = await transaction.quote.findFirst({
-            where: { id: parentId, companyId },
-            select: { supersedesQuoteId: true },
-          });
-          parentId = parent?.supersedesQuoteId ?? null;
-        }
-        let newerApproved = false;
-        let frontier = [...chain];
-        while (frontier.length > 0) {
-          const revisions = await transaction.quote.findMany({
-            where: {
-              companyId,
-              supersedesQuoteId: { in: frontier },
-              id: { notIn: [...chain] },
-            },
-            select: { id: true, status: true },
-          });
-          frontier = revisions.map((revision) => revision.id);
-          for (const revision of revisions) {
-            chain.add(revision.id);
-            if (revision.status === "APPROVED") newerApproved = true;
-          }
-        }
-
-        const jobSummary = { id: true, jobNumber: true, status: true } as const;
-        const existing = await transaction.job.findFirst({
-          where: {
-            companyId,
-            OR: [
-              { sourceQuoteId: { in: [...chain] } },
-              { quotes: { some: { id: { in: [...chain] } } } },
-            ],
-          },
-          orderBy: { createdAt: "asc" },
-          select: jobSummary,
-        });
+        const { job: existing, newerApproved } = await findJobAcrossRevisions(
+          transaction,
+          companyId,
+          quote,
+        );
         if (existing) return { job: existing, created: false };
 
         if (newerApproved) {
@@ -1103,7 +1122,7 @@ export async function createJobForApprovedQuote(
         });
         const job = await transaction.job.findFirstOrThrow({
           where: { id: made!.id, companyId },
-          select: jobSummary,
+          select: JOB_SUMMARY,
         });
         return { job, created: true };
       },
@@ -1163,6 +1182,7 @@ export async function resumeAcceptedQuoteBooking(
       id: true,
       status: true,
       kind: true,
+      supersedesQuoteId: true,
       serviceRequestId: true,
       serviceRequest: { select: { status: true } },
     },
@@ -1174,27 +1194,35 @@ export async function resumeAcceptedQuoteBooking(
       409,
     );
   }
-  // Only where a job would otherwise be created now. A closed request falls
-  // through to createJobFromQuote's transition check, with no invoice issued.
-  const wouldCreateJob =
-    quote.kind !== "CHANGE_ORDER" &&
-    ["QUOTED", "ACCEPTED"].includes(quote.serviceRequest?.status ?? "") &&
-    !(await transaction.job.findFirst({
-      where: { companyId: input.companyId, sourceQuoteId: quote.id },
-      select: { id: true },
-    }));
-  if (
-    wouldCreateJob &&
-    (await isDepositOutstanding(transaction, {
-      companyId: input.companyId,
-      quoteId: quote.id,
-      serviceRequestId: quote.serviceRequestId,
-    }))
-  ) {
-    return "DEPOSIT_UNPAID";
+  // A change order never starts or schedules a job from a booking.
+  const revisions =
+    quote.kind === "CHANGE_ORDER"
+      ? null
+      : await findJobAcrossRevisions(transaction, input.companyId, quote);
+  const existing = revisions?.job ?? null;
+  if (revisions && !existing) {
+    if (revisions.newerApproved) {
+      throw new AppError(
+        "QUOTE_SUPERSEDED",
+        "A newer version of this quote was approved, so this one cannot be booked.",
+        409,
+      );
+    }
+    // A closed request falls through to createJobFromQuote's transition
+    // check, with no deposit invoice issued.
+    if (
+      ["QUOTED", "ACCEPTED"].includes(quote.serviceRequest?.status ?? "") &&
+      (await isDepositOutstanding(transaction, {
+        companyId: input.companyId,
+        quoteId: quote.id,
+        serviceRequestId: quote.serviceRequestId,
+      }))
+    ) {
+      return "DEPOSIT_UNPAID";
+    }
   }
 
-  const job = await createJobFromQuote(transaction, input);
+  const job = existing ?? (await createJobFromQuote(transaction, input));
   if (job && input.schedule) {
     await transaction.job.updateMany({
       where: { id: job.id, companyId: input.companyId, status: "NEW" },

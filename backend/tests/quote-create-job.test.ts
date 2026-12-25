@@ -494,4 +494,45 @@ describe("confirming a self-serve slot with an unpaid deposit", () => {
     expect(await jobCount(company)).toBe(0);
     expect(await holdStatus(holdId)).toBe("HELD");
   });
+
+  async function reviseAndApprove(company: Company, quoteId: string) {
+    const revised = await request(app)
+      .post(`/api/v1/quotes/${quoteId}/revise`)
+      .set(bearer(company.token));
+    expect(revised.status).toBe(201);
+    const id = revised.body.data.id as string;
+    await prisma.quote.update({
+      where: { id },
+      data: { status: "APPROVED" },
+    });
+    return id;
+  }
+
+  it("keeps one job when a newer revision already has it", async () => {
+    const company = await setupCompany();
+    await invite(company, "TECHNICIAN");
+    const { quoteId } = await approvedQuote(company);
+    const holdId = await holdSlot(company, quoteId);
+    const revisionId = await reviseAndApprove(company, quoteId);
+    const made = await createJob(company.token, revisionId);
+    expect(made.status).toBe(201);
+
+    expect((await confirm(company.token, holdId)).status).toBe(200);
+    expect(await jobCount(company)).toBe(1);
+  });
+
+  it("refuses an old revision's slot when the newer one has no job yet", async () => {
+    const company = await setupCompany();
+    await invite(company, "TECHNICIAN");
+    const { quoteId } = await approvedQuote(company, DEPOSIT);
+    const holdId = await holdSlot(company, quoteId);
+    await reviseAndApprove(company, quoteId);
+
+    const res = await confirm(company.token, holdId);
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe("QUOTE_SUPERSEDED");
+    expect(await jobCount(company)).toBe(0);
+    expect(await depositInvoices(company, quoteId)).toHaveLength(0);
+    expect(await holdStatus(holdId)).toBe("HELD");
+  });
 });

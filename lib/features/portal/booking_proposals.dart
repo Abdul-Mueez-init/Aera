@@ -114,15 +114,14 @@ class _BookingProposalsState extends ConsumerState<BookingProposals> {
       _busy.remove(id);
       if (confirmResult is PortalSessionActive) _confirmed.add(id);
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          confirmResult is PortalSessionActive
-              ? 'Your appointment is confirmed.'
-              : portalProposalConfirmFailed,
-        ),
-      ),
-    );
+    final message = switch (confirmResult) {
+      PortalSessionActive() => 'Your appointment is confirmed.',
+      PortalFailure(code: 'QUOTE_DEPOSIT_UNPAID') =>
+        portalProposalDepositUnpaid,
+      _ => portalProposalConfirmFailed,
+    };
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(message)));
   }
 
   @override

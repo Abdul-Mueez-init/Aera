@@ -193,6 +193,8 @@ const portalProposalPickFailed =
     "We couldn't save that appointment time. Please choose a time and try again.";
 const portalProposalConfirmFailed =
     "We couldn't confirm your appointment just now. Please try again in a moment.";
+const portalProposalDepositUnpaid =
+    "Please pay your deposit first, then confirm your time. If you don't see the deposit under Invoices yet, contact your service provider.";
 const portalProposalExpired =
     'These appointment options are no longer available. Contact your service provider for new times.';
 const portalProposalNoTimes =

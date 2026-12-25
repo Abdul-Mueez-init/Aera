@@ -63,6 +63,26 @@ void main() {
     });
   });
 
+  group('PortalRepository error codes', () {
+    test('a refused booking confirm keeps the server error code', () async {
+      final repo = PortalRepository(
+        baseUrl: 'https://api.test',
+        client: MockClient(
+          (_) async => _json(409, {
+            'error': {'code': 'QUOTE_DEPOSIT_UNPAID', 'message': 'unpaid'},
+          }),
+        ),
+        store: _MemoryPortalSessionStore(),
+        forceWebTransport: true,
+      );
+
+      final result = await repo.confirmBookingHold('hold-1');
+
+      expect(result, isA<PortalFailure>());
+      expect((result as PortalFailure).code, 'QUOTE_DEPOSIT_UNPAID');
+    });
+  });
+
   group('PortalRepository.exchange', () {
     test('web (cookie) mode: posts deliver=cookie, sends X-Aera-Portal, '
         'stores nothing', () async {
