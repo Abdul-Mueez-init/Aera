@@ -47,6 +47,7 @@ class _QuoteDetailScreenState extends ConsumerState<QuoteDetailScreen> {
   bool _sending = false;
   bool _responding = false;
   bool _revising = false;
+  bool _creatingJob = false;
 
   Future<void> _respondQuote(bool approve) async {
     // Phase 4.7: staff accept-on-behalf requires an audit reason — the
@@ -202,6 +203,30 @@ class _QuoteDetailScreenState extends ConsumerState<QuoteDetailScreen> {
       }
     } finally {
       if (mounted) setState(() => _revising = false);
+    }
+  }
+
+  Future<void> _createJob() async {
+    setState(() => _creatingJob = true);
+    try {
+      final jobId = await ref
+          .read(quotesRepositoryProvider)
+          .createJob(widget.quoteId);
+      ref.invalidate(quoteDetailProvider(widget.quoteId));
+      ref.invalidate(quotesListProvider);
+      ref.invalidate(jobsListProvider);
+      if (mounted) context.push('/jobs/$jobId');
+    } catch (e) {
+      if (mounted) {
+        final message = e is ApiException
+            ? e.message
+            : 'Could not create the job. Please try again.';
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text(message)));
+      }
+    } finally {
+      if (mounted) setState(() => _creatingJob = false);
     }
   }
 
@@ -520,6 +545,24 @@ class _QuoteDetailScreenState extends ConsumerState<QuoteDetailScreen> {
                         : () => _respondQuote(false),
                   ),
                 ],
+                // Without a service request there is no address for a job,
+                // and a change order belongs to a job that already exists.
+                if (quote.status == 'APPROVED' &&
+                    quote.jobId == null &&
+                    quote.job == null &&
+                    quote.serviceRequestId != null &&
+                    quote.kind != 'CHANGE_ORDER') ...[
+                  AeraButton(
+                    text: 'Create Job',
+                    icon: const Icon(
+                      Icons.hvac,
+                      size: 18,
+                      color: Colors.white,
+                    ),
+                    isLoading: _creatingJob,
+                    onPressed: (_creatingJob || _revising) ? null : _createJob,
+                  ),
+                ],
                 if (quote.status == 'SENT' ||
                     quote.status == 'APPROVED' ||
                     quote.status == 'DECLINED' ||
@@ -529,7 +572,10 @@ class _QuoteDetailScreenState extends ConsumerState<QuoteDetailScreen> {
                     text: 'Create Revision',
                     icon: const Icon(Icons.copy_outlined, size: 18),
                     isLoading: _revising,
-                    onPressed: (_revising || _sending || _responding)
+                    onPressed: (_revising ||
+                            _sending ||
+                            _responding ||
+                            _creatingJob)
                         ? null
                         : _reviseQuote,
                   ),

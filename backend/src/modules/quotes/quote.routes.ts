@@ -3,6 +3,7 @@ import { z } from "zod";
 import { requireAuth, requireRole } from "../../common/auth/auth.middleware.js";
 import { getFollowUpQueue } from "./quote-follow-up.service.js";
 import {
+  createJobForApprovedQuote,
   createQuote,
   getQuote,
   listQuotes,
@@ -210,6 +211,20 @@ router.post(
         parsed.data,
       ),
     });
+  },
+);
+
+// 201 when the job is made here, 200 when the quote already had one.
+router.post(
+  "/:quoteId/job",
+  requireAuth,
+  requireRole(...managerRoles),
+  async (request, response) => {
+    const result = await createJobForApprovedQuote(
+      request.auth!,
+      routeId(request.params.quoteId),
+    );
+    response.status(result.created ? 201 : 200).json({ data: result });
   },
 );
 

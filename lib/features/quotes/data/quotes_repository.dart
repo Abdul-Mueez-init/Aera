@@ -424,4 +424,12 @@ class QuotesRepository {
     );
     return Quote.fromJson(res as Map<String, dynamic>);
   }
+
+  /// Returns the job id. The server answers with the existing job when this
+  /// quote already has one, so a repeat tap never makes a second job.
+  Future<String> createJob(String quoteId) async {
+    final res = await _client.post('/api/v1/quotes/$quoteId/job');
+    final job = (res as Map<String, dynamic>)['job'] as Map<String, dynamic>;
+    return job['id'] as String;
+  }
 }

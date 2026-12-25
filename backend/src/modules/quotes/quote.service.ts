@@ -3,6 +3,7 @@ import type { Prisma } from "../../generated/prisma/index.js";
 import type { AuthContext } from "../../common/auth/auth.types.js";
 import { prisma } from "../../db/prisma.js";
 import { env } from "../../config/env.js";
+import { isCompanyCancelledForWrite } from "../../common/company-state.js";
 import { getNextJobNumber } from "../../common/counters/counter.service.js";
 import { assertRequestTransition } from "../requests/request.state.js";
 import { notificationPublisher } from "../notifications/notification.port.js";
@@ -925,6 +926,185 @@ export async function createJobFromQuote(
     });
   }
   return createdJob;
+}
+
+/**
+ * Office action: the job for an APPROVED quote that has none (a booking or
+ * deposit gate left it waiting). Returns the existing job, `created: false`,
+ * when this quote or any revision of it already has one.
+ *
+ * It deliberately skips the booking gate (the office is booking the work
+ * itself) but never the deposit gate. Acceptance stops at the first gate that
+ * waits, so the deposit invoice may not exist yet: the refusal issues it, and
+ * paying it creates the job through the normal settlement path.
+ */
+export async function createJobForApprovedQuote(
+  context: AuthContext,
+  quoteId: string,
+) {
+  const run = () =>
+    prisma.$transaction(
+      async (transaction) => {
+        // Serializes repeat clicks. An advisory lock, not a row lock, so it
+        // cannot deadlock against the payment and booking paths.
+        await transaction.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`quote-job:${quoteId}`}))`;
+        const { companyId } = context;
+        if (await isCompanyCancelledForWrite(transaction, companyId)) {
+          throw new AppError(
+            "COMPANY_CANCELLED",
+            "This company's account is cancelled, so changes are turned off.",
+            403,
+          );
+        }
+        const quote = await transaction.quote.findFirst({
+          where: { id: quoteId, companyId },
+          select: {
+            id: true,
+            status: true,
+            kind: true,
+            supersedesQuoteId: true,
+            serviceRequestId: true,
+            customer: { select: { status: true } },
+            serviceRequest: { select: { status: true } },
+            acceptance: { select: { depositMinor: true } },
+          },
+        });
+        if (!quote) {
+          throw new AppError("RESOURCE_NOT_FOUND", "Quote not found", 404);
+        }
+        if (quote.status !== "APPROVED") {
+          throw new AppError(
+            "QUOTE_NOT_ACCEPTED",
+            "Only an approved quote can become a job",
+            409,
+          );
+        }
+
+        const chain = new Set([quote.id]);
+        let parentId = quote.supersedesQuoteId;
+        while (parentId && !chain.has(parentId)) {
+          chain.add(parentId);
+          const parent = await transaction.quote.findFirst({
+            where: { id: parentId, companyId },
+            select: { supersedesQuoteId: true },
+          });
+          parentId = parent?.supersedesQuoteId ?? null;
+        }
+        let newerApproved = false;
+        let frontier = [...chain];
+        while (frontier.length > 0) {
+          const revisions = await transaction.quote.findMany({
+            where: {
+              companyId,
+              supersedesQuoteId: { in: frontier },
+              id: { notIn: [...chain] },
+            },
+            select: { id: true, status: true },
+          });
+          frontier = revisions.map((revision) => revision.id);
+          for (const revision of revisions) {
+            chain.add(revision.id);
+            if (revision.status === "APPROVED") newerApproved = true;
+          }
+        }
+
+        const jobSummary = { id: true, jobNumber: true, status: true } as const;
+        const existing = await transaction.job.findFirst({
+          where: {
+            companyId,
+            OR: [
+              { sourceQuoteId: { in: [...chain] } },
+              { quotes: { some: { id: { in: [...chain] } } } },
+            ],
+          },
+          orderBy: { createdAt: "asc" },
+          select: jobSummary,
+        });
+        if (existing) return { job: existing, created: false };
+
+        if (newerApproved) {
+          throw new AppError(
+            "QUOTE_SUPERSEDED",
+            "A newer version of this quote was approved. Create the job from that one.",
+            409,
+          );
+        }
+        if (quote.kind === "CHANGE_ORDER") {
+          throw new AppError(
+            "QUOTE_JOB_NOT_SUPPORTED",
+            "A change order adds to a job that already exists, so it cannot start a new one",
+            422,
+          );
+        }
+        if (!quote.serviceRequest) {
+          throw new AppError(
+            "QUOTE_JOB_NOT_SUPPORTED",
+            "This quote has no service request, so there is no address for the job. Add the job from the Jobs screen.",
+            422,
+          );
+        }
+        if (!["QUOTED", "ACCEPTED"].includes(quote.serviceRequest.status)) {
+          throw new AppError(
+            "QUOTE_REQUEST_NOT_OPEN",
+            "The service request for this quote is no longer open",
+            409,
+          );
+        }
+        if (quote.customer.status !== "ACTIVE") {
+          throw new AppError(
+            "JOB_INVALID_REFERENCES",
+            "This customer is archived",
+            422,
+          );
+        }
+        if (
+          env.DEPOSITS_ENABLED &&
+          (quote.acceptance?.depositMinor ?? 0n) > 0n
+        ) {
+          const paid = await transaction.invoice.findFirst({
+            where: { companyId, quoteId, kind: "DEPOSIT", status: "PAID" },
+            select: { id: true },
+          });
+          if (!paid) {
+            await evaluateDepositGate({
+              companyId,
+              quoteId,
+              serviceRequestId: quote.serviceRequestId,
+              transaction,
+            });
+            // Returned, not thrown: throwing would roll the invoice back.
+            return { depositUnpaid: true as const };
+          }
+        }
+
+        const made = await createJobFromQuote(transaction, {
+          companyId,
+          quoteId,
+          actorUserId: context.userId,
+        });
+        const job = await transaction.job.findFirstOrThrow({
+          where: { id: made!.id, companyId },
+          select: jobSummary,
+        });
+        return { job, created: true };
+      },
+      { maxWait: 10_000, timeout: 20_000 },
+    );
+
+  // The payment or booking path can create the job first and win the unique
+  // sourceQuoteId. A second run then finds and returns that job.
+  const result = await run().catch((error: unknown) => {
+    if ((error as { code?: string }).code === "P2002") return run();
+    throw error;
+  });
+  if ("depositUnpaid" in result) {
+    throw new AppError(
+      "QUOTE_DEPOSIT_UNPAID",
+      "The deposit for this quote has not been paid yet. Collect the deposit invoice first.",
+      409,
+    );
+  }
+  return result;
 }
 
 /**
