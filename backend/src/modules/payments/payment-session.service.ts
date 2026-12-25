@@ -12,7 +12,7 @@ import {
 import { sandboxPaymentProvider } from "./sandbox.provider.js";
 import { completePaymentOperation } from "./payment-operation.service.js";
 import { recomputeInvoiceBalance } from "../invoices/invoice-balance.js";
-import { createJobFromQuote } from "../quotes/quote.service.js";
+import { resumeJobAfterDepositPayment } from "../quotes/quote.service.js";
 import { closePortalIfDone } from "../portal/portal.grants.js";
 
 const PAYABLE_STATUSES = ["ISSUED", "PARTIALLY_PAID", "OVERDUE"] as const;
@@ -372,28 +372,19 @@ export async function settlePaymentSession(
 
       const invoice = await tx.invoice.findUniqueOrThrow({
         where: { id: session.invoiceId },
-        select: {
-          status: true,
-          jobId: true,
-          kind: true,
-          quoteId: true,
-        },
+        select: { status: true, jobId: true },
       });
 
       if (invoice.status === "PAID") {
         if (invoice.jobId) {
           await closePortalIfDone(invoice.jobId, tx);
         }
-        // Phase 7.4 — a paid deposit resumes the accepted quote: the job
-        // is created exactly once via the sourceQuoteId guard.
-        if (invoice.kind === "DEPOSIT" && invoice.quoteId) {
-          await createJobFromQuote(tx, {
-            companyId: session.companyId,
-            quoteId: invoice.quoteId,
-            actorUserId: null,
-          });
-        }
       }
+      // Phase 7.4 — a paid deposit resumes the accepted quote.
+      await resumeJobAfterDepositPayment(tx, {
+        companyId: session.companyId,
+        invoiceId: session.invoiceId,
+      });
 
       return {
         settled: true,

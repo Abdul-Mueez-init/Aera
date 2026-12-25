@@ -4,6 +4,8 @@ import { prisma } from "../../db/prisma.js";
 import type { Prisma } from "../../generated/prisma/index.js";
 import type { AuthContext } from "../../common/auth/auth.types.js";
 import { createRefund } from "./refund.service.js";
+import { applyPaidInvoiceCredit } from "./invoice-balance.js";
+import { closePortalIfDone } from "../portal/portal.grants.js";
 
 type Tx = Prisma.TransactionClient;
 
@@ -126,6 +128,89 @@ export async function evaluateDepositGate(ctx: {
     actorUserId: null,
   });
   return { result: "WAIT", reason: "DEPOSIT_PAYMENT_REQUIRED" };
+}
+
+/**
+ * Held by invoice generation and by deposit carry-over, so a deposit paid
+ * while the job is being invoiced cannot be missed by both.
+ */
+export async function lockJobDepositCredit(tx: Tx, jobId: string) {
+  await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`job-deposit:${jobId}`}))`;
+}
+
+/**
+ * A deposit paid when the work already has a job: credit the job's invoice if
+ * there is one (otherwise generating it applies the credit), and leave an
+ * internal job note saying what happened. A cancelled job gets no credit and
+ * no refund; staff refund through cancelDepositInvoice.
+ */
+export async function carryDepositToJob(
+  tx: Tx,
+  args: {
+    companyId: string;
+    invoiceId: string;
+    job: { id: string; status: string };
+  },
+): Promise<void> {
+  const { companyId, job } = args;
+  await lockJobDepositCredit(tx, job.id);
+  const deposit = await tx.invoice.findFirstOrThrow({
+    where: { id: args.invoiceId, companyId },
+    select: { invoiceNumber: true, serviceRequestId: true },
+  });
+  const paid = `Deposit ${deposit.invoiceNumber} was paid.`;
+
+  let outcome: string;
+  if (job.status === "CANCELLED") {
+    outcome =
+      "This job is cancelled, so it was not credited or refunded. Refund it from the deposit invoice if it should go back.";
+  } else {
+    const jobInvoice = await tx.invoice.findFirst({
+      where: { companyId, jobId: job.id },
+      select: { id: true, invoiceNumber: true, status: true },
+    });
+    if (jobInvoice) {
+      const { appliedMinor } =
+        jobInvoice.status === "VOID"
+          ? { appliedMinor: 0n }
+          : await applyPaidInvoiceCredit(tx, {
+              companyId,
+              sourceInvoiceId: args.invoiceId,
+              targetInvoiceId: jobInvoice.id,
+            });
+      outcome =
+        appliedMinor > 0n
+          ? `It was credited to invoice ${jobInvoice.invoiceNumber}.`
+          : `Invoice ${jobInvoice.invoiceNumber} cannot take a credit, so the money stays on the deposit invoice.`;
+      if (appliedMinor > 0n) await closePortalIfDone(job.id, tx);
+    } else {
+      // Invoice generation finds deposits by service request.
+      const { serviceRequestId } = await tx.job.findFirstOrThrow({
+        where: { id: job.id, companyId },
+        select: { serviceRequestId: true },
+      });
+      outcome =
+        serviceRequestId && serviceRequestId === deposit.serviceRequestId
+          ? "It will be credited when this job is invoiced."
+          : "It will not be credited automatically when this job is invoiced.";
+    }
+  }
+
+  const author = await tx.companyMember.findFirst({
+    where: { companyId, role: "OWNER", status: "ACTIVE" },
+    select: { userId: true },
+  });
+  if (author) {
+    await tx.jobNote.create({
+      data: {
+        companyId,
+        jobId: job.id,
+        authorUserId: author.userId,
+        visibility: "INTERNAL",
+        body: `${paid} ${outcome}`,
+      },
+    });
+  }
 }
 
 /** Called by the payment-settlement path when a DEPOSIT invoice is paid. */

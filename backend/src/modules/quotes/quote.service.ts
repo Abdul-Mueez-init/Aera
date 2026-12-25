@@ -8,7 +8,10 @@ import { getNextJobNumber } from "../../common/counters/counter.service.js";
 import { assertRequestTransition } from "../requests/request.state.js";
 import { notificationPublisher } from "../notifications/notification.port.js";
 import { bookingGate } from "../scheduling/booking.gate.js";
-import { evaluateDepositGate } from "../invoices/deposit.service.js";
+import {
+  carryDepositToJob,
+  evaluateDepositGate,
+} from "../invoices/deposit.service.js";
 import {
   calculateLineItemTotal,
   calculateSubtotal,
@@ -743,7 +746,9 @@ export const QUOTE_ACCEPTANCE_GATES: AcceptanceGate[] = [
  * Phase 7.4 — called by every payment-commit path (checkout settlement,
  * staff recordPayment, operation sweep) after an invoice balance is
  * recomputed. When a DEPOSIT invoice has just become PAID, resume the
- * accepted quote: createJobFromQuote is idempotent via sourceQuoteId.
+ * accepted quote. If this quote or any revision of it already has a job, the
+ * deposit carries to that job; otherwise the job is created. Nothing is
+ * refunded here.
  */
 export async function resumeJobAfterDepositPayment(
   transaction: Prisma.TransactionClient,
@@ -754,16 +759,39 @@ export async function resumeJobAfterDepositPayment(
     select: { kind: true, status: true, quoteId: true },
   });
   if (
-    invoice?.kind === "DEPOSIT" &&
-    invoice.status === "PAID" &&
-    invoice.quoteId
+    invoice?.kind !== "DEPOSIT" ||
+    invoice.status !== "PAID" ||
+    !invoice.quoteId
   ) {
-    await createJobFromQuote(transaction, {
-      companyId: args.companyId,
-      quoteId: invoice.quoteId,
-      actorUserId: null,
-    });
+    return;
   }
+  const quote = await transaction.quote.findFirst({
+    where: { id: invoice.quoteId, companyId: args.companyId },
+    select: { id: true, kind: true, supersedesQuoteId: true },
+  });
+  if (!quote) return;
+  // A change order adds to a job; it never stands for one.
+  if (quote.kind !== "CHANGE_ORDER") {
+    await lockRevisionChain(transaction, args.companyId, quote);
+    const { job } = await findJobAcrossRevisions(
+      transaction,
+      args.companyId,
+      quote,
+    );
+    if (job) {
+      await carryDepositToJob(transaction, {
+        companyId: args.companyId,
+        invoiceId: args.invoiceId,
+        job,
+      });
+      return;
+    }
+  }
+  await createJobFromQuote(transaction, {
+    companyId: args.companyId,
+    quoteId: quote.id,
+    actorUserId: null,
+  });
 }
 
 /**
@@ -834,9 +862,15 @@ export async function createJobFromQuote(
 ): Promise<{ id: string } | null> {
   const quote = await transaction.quote.findFirst({
     where: { id: input.quoteId, companyId: input.companyId },
-    select: { id: true, kind: true, serviceRequestId: true },
+    select: {
+      id: true,
+      kind: true,
+      serviceRequestId: true,
+      supersedesQuoteId: true,
+    },
   });
   if (!quote?.serviceRequestId || quote.kind === "CHANGE_ORDER") return null;
+  await lockRevisionChain(transaction, input.companyId, quote);
 
   const existing = await transaction.job.findFirst({
     where: { sourceQuoteId: quote.id },
@@ -959,6 +993,38 @@ async function isDepositOutstanding(
 
 const JOB_SUMMARY = { id: true, jobNumber: true, status: true } as const;
 
+/** This quote's id, then each quote it supersedes, ending at the original. */
+async function quoteAndAncestorIds(
+  transaction: Prisma.TransactionClient,
+  companyId: string,
+  quote: { id: string; supersedesQuoteId: string | null },
+): Promise<string[]> {
+  const ids = [quote.id];
+  let parentId = quote.supersedesQuoteId;
+  while (parentId && !ids.includes(parentId)) {
+    ids.push(parentId);
+    const parent = await transaction.quote.findFirst({
+      where: { id: parentId, companyId },
+      select: { supersedesQuoteId: true },
+    });
+    parentId = parent?.supersedesQuoteId ?? null;
+  }
+  return ids;
+}
+
+/**
+ * One lock for every revision of a quote, held until commit, so two revisions
+ * cannot each find no job and both act on that. Re-entrant in a transaction.
+ */
+async function lockRevisionChain(
+  transaction: Prisma.TransactionClient,
+  companyId: string,
+  quote: { id: string; supersedesQuoteId: string | null },
+) {
+  const ids = await quoteAndAncestorIds(transaction, companyId, quote);
+  await transaction.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`quote-chain:${ids[ids.length - 1]}`}))`;
+}
+
 /**
  * The job already made for this quote or any revision of it, and whether a
  * newer revision has been approved. Office create-job and booking
@@ -969,16 +1035,9 @@ async function findJobAcrossRevisions(
   companyId: string,
   quote: { id: string; supersedesQuoteId: string | null },
 ) {
-  const chain = new Set([quote.id]);
-  let parentId = quote.supersedesQuoteId;
-  while (parentId && !chain.has(parentId)) {
-    chain.add(parentId);
-    const parent = await transaction.quote.findFirst({
-      where: { id: parentId, companyId },
-      select: { supersedesQuoteId: true },
-    });
-    parentId = parent?.supersedesQuoteId ?? null;
-  }
+  const chain = new Set(
+    await quoteAndAncestorIds(transaction, companyId, quote),
+  );
   let newerApproved = false;
   let frontier = [...chain];
   while (frontier.length > 0) {

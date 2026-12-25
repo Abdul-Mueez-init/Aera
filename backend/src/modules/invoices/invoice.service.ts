@@ -21,6 +21,7 @@ import {
   applyPaidInvoiceCredit,
   recomputeInvoiceBalance,
 } from "./invoice-balance.js";
+import { lockJobDepositCredit } from "./deposit.service.js";
 import { resumeJobAfterDepositPayment } from "../quotes/quote.service.js";
 
 export type InvoiceStatusValue =
@@ -572,6 +573,7 @@ async function generateOrReportUnpriced(
   const executeCreate = async (
     transaction: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
   ) => {
+    await lockJobDepositCredit(transaction, job.id);
     const innerExisting = await transaction.invoice.findFirst({
       where: { companyId: context.companyId, jobId },
       select: invoiceSelect,
